@@ -1,0 +1,189 @@
+name: Build HallMaster (Android APK + Windows PC Agent)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Derive version metadata
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode persistent release keystore (if configured)
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/hallmaster-release.jks"
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${RUNNER_TEMP}/hallmaster-release.jks" >> "$GITHUB_OUTPUT"
+            echo "Persistent release keystore decoded successfully."
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "No release signing secrets configured — falling back to Debug APK."
+          fi
+
+      - name: Build APK
+        working-directory: android-app
+        env:
+          HALLMASTER_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          HALLMASTER_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          HALLMASTER_GITHUB_REPO: ${{ github.repository }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-apk
+          if [[ "${{ steps.signing.outputs.has_signing }}" == "true" ]]; then
+            gradle :app:assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "dist-apk/HallMaster-v${HALLMASTER_VERSION_NAME}-release.apk"
+          else
+            gradle :app:assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "dist-apk/HallMaster-v${HALLMASTER_VERSION_NAME}-debug.apk"
+          fi
+          ls -lh dist-apk/
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HallMaster-Android-APK
+          path: android-app/dist-apk/*.apk
+          if-no-files-found: error
+
+  build-windows-agent:
+    name: Test & Build Windows PC Agent EXEs
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PC Agent & Simulator dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc-agent/requirements.txt -r simulator/requirements.txt
+
+      - name: Run Full Simulator & PC Agent Verification Suites
+        shell: pwsh
+        run: |
+          python simulator/verify_phase1.py
+          python simulator/verify_phase3_interop.py
+          python simulator/verify_phase4_full.py
+
+      - name: Build HallMasterService.exe and HallMasterTray.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path pc-agent/dist | Out-Null
+
+          python -m PyInstaller `
+            --noconfirm --clean --onefile --console `
+            --name HallMasterService `
+            --distpath pc-agent/dist `
+            --workpath build/service `
+            --specpath build/spec `
+            --hidden-import win32timezone `
+            --hidden-import win32serviceutil `
+            --hidden-import win32service `
+            --hidden-import win32event `
+            --hidden-import servicemanager `
+            --hidden-import aiohttp `
+            pc-agent/service_entry.py
+
+          python -m PyInstaller `
+            --noconfirm --clean --onefile --noconsole `
+            --name HallMasterTray `
+            --distpath pc-agent/dist `
+            --workpath build/tray `
+            --specpath build/spec `
+            --hidden-import pystray._win32 `
+            --hidden-import PIL._tkinter_finder `
+            --hidden-import pycaw.pycaw `
+            --hidden-import comtypes `
+            pc-agent/tray_entry.py
+
+          Copy-Item -Force pc-agent/install.bat pc-agent/dist/
+          Copy-Item -Force pc-agent/uninstall.bat pc-agent/dist/
+          Compress-Archive -Path pc-agent/dist/* -DestinationPath HallMaster-PC-Agent-Windows.zip -Force
+          Get-ChildItem pc-agent/dist
+
+      - name: Upload Windows PC Agent artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HallMaster-Windows-PC-Agent
+          path: |
+            HallMaster-PC-Agent-Windows.zip
+            pc-agent/dist/HallMasterService.exe
+            pc-agent/dist/HallMasterTray.exe
+            pc-agent/dist/install.bat
+            pc-agent/dist/uninstall.bat
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release (OTA + PC Agent)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-android, build-windows-agent ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: HallMaster-Android-APK
+          path: release-assets
+
+      - name: Download Windows PC Agent
+        uses: actions/download-artifact@v4
+        with:
+          name: HallMaster-Windows-PC-Agent
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.apk
+            release-assets/HallMaster-PC-Agent-Windows.zip

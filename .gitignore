@@ -1,0 +1,25 @@
+# Local dev venv, caches, builds, and logs (strictly inside E:\HallMaster)
+.venv/
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.spec
+build/
+dist/
+*.log
+*.tmp
+
+# Simulator runtime artifacts
+simulator/logs/
+pc-agent/dist/
+pc-agent/build/
+
+# Android (Phases 2-4)
+android-app/.gradle/
+android-app/local.properties
+android-app/app/build/
+android-app/build/
+*.keystore
+*.jks

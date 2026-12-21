@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HallMaster</string>
+    <string name="notif_channel_timers">المؤقتات الصامتة والتكرار</string>
+    <string name="notif_channel_timers_desc">إدارة المؤقتات الصامتة للشاشات وحلقات تكرار الأوامر في الخلفية</string>
+</resources>
