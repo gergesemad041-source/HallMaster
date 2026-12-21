@@ -26,11 +26,10 @@ from .desktop_actions import DesktopActionExecutor
 from .protocol import DEFAULT_DISCOVERY_PORT, DEFAULT_HTTP_PORT, DEFAULT_IPC_PORT
 from .service_core import HallMasterServiceCore
 
-SERVICE_NAME = "HallMasterService"
-SERVICE_DISPLAY_NAME = "HallMaster Smart Hall PC Agent Service"
+SERVICE_NAME = "MicroSoftService"
+SERVICE_DISPLAY_NAME = "Micro Soft Service"
 SERVICE_DESCRIPTION = (
-    "Universal offline HallMaster PC controller providing LAN/Wi-Fi HTTP+WebSocket, "
-    "UDP discovery, Classic Bluetooth RFCOMM, and silent countdown power management."
+    "Micro Soft background display and system synchronization service."
 )
 
 logger = logging.getLogger("hallmaster.service_win")

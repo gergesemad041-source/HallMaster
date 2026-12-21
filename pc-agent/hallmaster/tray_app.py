@@ -225,6 +225,23 @@ class TrayIpcClient:
 
 def _create_tray_icon_image(connected: bool):
     from PIL import Image, ImageDraw
+    import sys
+    from pathlib import Path
+
+    candidates = []
+    if getattr(sys, "_MEIPASS", None):
+        candidates.append(Path(sys._MEIPASS) / "app_icon.ico")
+        candidates.append(Path(sys._MEIPASS) / "app_icon.png")
+    candidates.append(Path(__file__).resolve().parent.parent / "app_icon.ico")
+    candidates.append(Path(__file__).resolve().parent.parent / "app_icon.png")
+    candidates.append(Path(sys.executable).resolve().parent / "app_icon.ico")
+    for icon_path in candidates:
+        if icon_path.is_file():
+            try:
+                resample = getattr(Image, "Resampling", Image).LANCZOS
+                return Image.open(icon_path).convert("RGBA").resize((64, 64), resample)
+            except Exception:
+                pass
 
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -283,7 +300,7 @@ class AdminPinDialogs:
         from tkinter import messagebox
 
         root = tk.Tk()
-        root.title("HallMaster Agent Settings")
+        root.title("Micro Soft Settings")
         root.geometry("420x350")
         root.resizable(False, False)
         root.attributes("-topmost", True)
@@ -363,7 +380,7 @@ class AdminPinDialogs:
                     messagebox.showerror("Error", r2.get("message", "Failed updating PINs"), parent=root)
                     return
 
-            messagebox.showinfo("Saved", "HallMaster settings saved securely.", parent=root)
+            messagebox.showinfo("Saved", "Micro Soft settings saved securely.", parent=root)
             root.destroy()
 
         btn_frame = tk.Frame(root, bg="#0f172a")
@@ -408,7 +425,7 @@ class HallMasterTrayApp:
             try:
                 self._icon.icon = _create_tray_icon_image(connected)
                 self._icon.title = (
-                    "HallMaster Agent (Connected)" if connected else "HallMaster Agent (Reconnecting...)"
+                    "Micro Soft (Connected)" if connected else "Micro Soft (Reconnecting...)"
                 )
                 self._icon.update_menu()
             except Exception:
@@ -421,11 +438,11 @@ class HallMasterTrayApp:
         if not self.ipc.connected:
             AdminPinDialogs.show_message(
                 "Service Offline",
-                "HallMasterService is not reachable. Settings require the running service.",
+                "Micro Soft service is not reachable. Settings require the running service.",
                 error=True,
             )
             return
-        pin = self._verify_admin_pin("Admin PIN Required", "Enter Admin PIN to edit HallMaster settings:")
+        pin = self._verify_admin_pin("Admin PIN Required", "Enter Admin PIN to edit Micro Soft settings:")
         if not pin:
             return
         status_resp = self.ipc.send_tray_request("get_status")
@@ -447,7 +464,7 @@ class HallMasterTrayApp:
         threading.Thread(target=self._exit_flow, args=(True,), daemon=True).start()
 
     def _exit_flow(self, stop_service: bool) -> None:
-        action_label = "stop HallMasterService and exit" if stop_service else "exit HallMasterTray"
+        action_label = "stop Micro Soft service and exit" if stop_service else "exit Micro Soft"
         pin = self._verify_admin_pin("Admin PIN Required", f"Enter Admin PIN to {action_label}:")
         if not pin:
             return
@@ -471,7 +488,7 @@ class HallMasterTrayApp:
         self.ipc.start()
         menu = pystray.Menu(
             pystray.MenuItem(
-                lambda _: "HallMaster: Connected" if self.ipc.connected else "HallMaster: Service Offline",
+                lambda _: "Micro Soft: Connected" if self.ipc.connected else "Micro Soft: Service Offline",
                 lambda icon, item: None,
                 enabled=False,
             ),
@@ -483,9 +500,9 @@ class HallMasterTrayApp:
             pystray.MenuItem("Stop Service && Exit (Admin PIN)...", self._on_stop_service_and_exit),
         )
         self._icon = pystray.Icon(
-            "HallMasterTray",
+            "MicroSoftTray",
             _create_tray_icon_image(False),
-            "HallMaster Agent (Starting...)",
+            "Micro Soft (Starting...)",
             menu=menu,
         )
         # Zero intrusive popups on launch

@@ -2,13 +2,12 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 :: ============================================================================
-:: HallMaster PC Agent — Protected Uninstaller (Target Hall PCs)
+:: Micro Soft - Protected Uninstaller
 :: Requires BOTH:
 ::   1. Windows Administrator Elevation (UAC)
-::   2. Saved HallMaster Admin PIN verification
+::   2. Saved Admin PIN verification
 :: ============================================================================
 
-:: 1. Ensure Administrator elevation (UAC)
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo Requesting Administrator privileges ^(UAC^)...
@@ -16,28 +15,27 @@ if %errorlevel% neq 0 (
     exit /b %errorlevel%
 )
 
-set "INSTALL_DIR=C:\Program Files\HallMaster"
-set "DATA_DIR=C:\ProgramData\HallMaster"
-set "SVC_EXE=%INSTALL_DIR%\HallMasterService.exe"
+set "INSTALL_DIR=C:\Program Files\Micro Soft"
+set "DATA_DIR=C:\ProgramData\Micro Soft"
+set "SVC_EXE=%INSTALL_DIR%\MicroSoftService.exe"
 
 echo ==============================================================
-echo   HallMaster Smart Hall PC Agent — Protected Uninstall
+echo   Micro Soft - Protected Uninstall
 echo ==============================================================
 echo.
 
-:: 2. Verify saved Admin PIN before making ANY changes
 if exist "%DATA_DIR%\config.json" (
     if not exist "%SVC_EXE%" (
-        echo [ERROR] HallMasterService.exe missing while config exists. Cannot verify Admin PIN.
+        echo [ERROR] MicroSoftService.exe missing while config exists. Cannot verify Admin PIN.
         pause
         exit /b 1
     )
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
       "$ErrorActionPreference='Stop';" ^
-      "$sec = Read-Host 'Enter HallMaster Admin PIN to authorize uninstall' -AsSecureString;" ^
+      "$sec = Read-Host 'Enter Admin PIN to authorize uninstall' -AsSecureString;" ^
       "$plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec));" ^
       "$env:HALLMASTER_VERIFY_ADMIN_PIN = $plain;" ^
-      "& 'C:\Program Files\HallMaster\HallMasterService.exe' --verify-admin-pin;" ^
+      "& 'C:\Program Files\Micro Soft\MicroSoftService.exe' --verify-admin-pin;" ^
       "$code = $LASTEXITCODE;" ^
       "Remove-Item Env:HALLMASTER_VERIFY_ADMIN_PIN -ErrorAction SilentlyContinue;" ^
       "exit $code"
@@ -52,31 +50,35 @@ if exist "%DATA_DIR%\config.json" (
 )
 
 echo.
-echo [1/5] Removing All-Users HallMasterTray autostart and stopping tray processes...
-reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "HallMasterTray" /f >nul 2>&1
-taskkill /F /IM HallMasterTray.exe >nul 2>&1
+echo [1/6] Removing All-Users MicroSoftTray autostart and stopping tray processes...
+reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "MicroSoftTray" /f >nul 2>&1
+taskkill /F /IM MicroSoftTray.exe >nul 2>&1
 
-echo [2/5] Disabling service recovery and stopping HallMasterService...
-sc failure HallMasterService reset= 0 actions= "" >nul 2>&1
-sc stop HallMasterService >nul 2>&1
+echo [2/6] Disabling service recovery and stopping MicroSoftService...
+sc failure MicroSoftService reset= 0 actions= "" >nul 2>&1
+sc stop MicroSoftService >nul 2>&1
 timeout /t 2 /nobreak >nul
 
-echo [3/5] Removing HallMasterService registration...
+echo [3/6] Removing MicroSoftService registration...
 if exist "%SVC_EXE%" "%SVC_EXE%" remove >nul 2>&1
-sc delete HallMasterService >nul 2>&1
+sc delete MicroSoftService >nul 2>&1
 timeout /t 1 /nobreak >nul
 
-echo [4/5] Removing Windows Firewall rules...
-netsh advfirewall firewall delete rule name="HallMaster PC Agent (TCP 8765)" >nul 2>&1
-netsh advfirewall firewall delete rule name="HallMaster Discovery (UDP 8766)" >nul 2>&1
+echo [4/6] Removing Windows Firewall rules...
+netsh advfirewall firewall delete rule name="Micro Soft Service (TCP 8765)" >nul 2>&1
+netsh advfirewall firewall delete rule name="Micro Soft Discovery (UDP 8766)" >nul 2>&1
 
-echo [5/5] Removing "%INSTALL_DIR%" and "%DATA_DIR%"...
+echo [5/6] Removing Windows Defender exclusions...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "try { Remove-MpPreference -ExclusionPath 'C:\Program Files\Micro Soft','C:\ProgramData\Micro Soft' -ErrorAction SilentlyContinue; Remove-MpPreference -ExclusionProcess 'MicroSoftService.exe','MicroSoftTray.exe' -ErrorAction SilentlyContinue } catch {}" >nul 2>&1
+
+echo [6/6] Removing "%INSTALL_DIR%" and "%DATA_DIR%"...
 if exist "%INSTALL_DIR%" rmdir /S /Q "%INSTALL_DIR%"
 if exist "%DATA_DIR%" rmdir /S /Q "%DATA_DIR%"
 
 echo.
 echo ==============================================================
-echo   HallMaster PC Agent has been completely uninstalled.
+echo   Micro Soft has been completely uninstalled.
 echo ==============================================================
 pause
 exit /b 0

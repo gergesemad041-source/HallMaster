@@ -28,8 +28,8 @@ from .protocol import (
 )
 from .security import generate_secret_token, hash_pin, verify_pin
 
-PRODUCTION_PROGRAM_DIR = Path(r"C:\Program Files\HallMaster")
-PRODUCTION_DATA_DIR = Path(r"C:\ProgramData\HallMaster")
+PRODUCTION_PROGRAM_DIR = Path(r"C:\Program Files\Micro Soft")
+PRODUCTION_DATA_DIR = Path(r"C:\ProgramData\Micro Soft")
 
 
 def get_data_dir(override: Optional[str | Path] = None) -> Path:
@@ -72,7 +72,7 @@ def setup_logging(
         if env_dir:
             log_dir = Path(env_dir) / "logs"
         elif component == "tray":
-            # Standard users cannot write to C:\ProgramData\HallMaster (protected via icacls)
+            # Standard users cannot write to C:\ProgramData\Micro Soft (protected via icacls)
             local_app_data = os.environ.get("LOCALAPPDATA")
             log_dir = (Path(local_app_data) / "HallMaster" / "logs") if local_app_data else (PRODUCTION_DATA_DIR / "logs")
         else:

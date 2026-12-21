@@ -1,4 +1,4 @@
-# Build HallMasterService.exe and HallMasterTray.exe with PyInstaller
+# Build MicroSoftService.exe and MicroSoftTray.exe with PyInstaller
 # STRICT STORAGE RULE: All caches, temp dirs, work dirs, and spec files stay inside E:\HallMaster\.cache
 $ErrorActionPreference = "Stop"
 
@@ -11,6 +11,7 @@ $WorkDir = Join-Path $Cache "pyinstaller_work"
 $SpecDir = Join-Path $Cache "pyinstaller_spec"
 $DistDir = Join-Path $Root "pc-agent\dist"
 $VenvPython = Join-Path $Root ".venv\Scripts\python.exe"
+$IconPath = Join-Path $Root "pc-agent\app_icon.ico"
 
 foreach ($dir in @($Cache, $TmpDir, $PipCache, $PyInstallerCache, $WorkDir, $SpecDir, $DistDir)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -22,16 +23,17 @@ $env:TMP = $TmpDir
 $env:PYINSTALLER_CONFIG_DIR = $PyInstallerCache
 
 if (-not (Test-Path $VenvPython)) {
-    throw "Virtual environment not found at $VenvPython. Create it first inside E:\HallMaster\.venv."
+    throw "Virtual environment not found at $VenvPython."
 }
 
-Write-Host "[1/2] Building HallMasterService.exe..." -ForegroundColor Cyan
+Write-Host "[1/2] Building MicroSoftService.exe..." -ForegroundColor Cyan
 & $VenvPython -m PyInstaller `
     --noconfirm `
     --clean `
     --onefile `
     --console `
-    --name HallMasterService `
+    --name MicroSoftService `
+    --icon $IconPath `
     --distpath $DistDir `
     --workpath (Join-Path $WorkDir "service") `
     --specpath $SpecDir `
@@ -43,15 +45,17 @@ Write-Host "[1/2] Building HallMasterService.exe..." -ForegroundColor Cyan
     --hidden-import aiohttp `
     (Join-Path $Root "pc-agent\service_entry.py")
 
-if ($LASTEXITCODE -ne 0) { throw "Failed building HallMasterService.exe" }
+if ($LASTEXITCODE -ne 0) { throw "Failed building MicroSoftService.exe" }
 
-Write-Host "[2/2] Building HallMasterTray.exe..." -ForegroundColor Cyan
+Write-Host "[2/2] Building MicroSoftTray.exe..." -ForegroundColor Cyan
 & $VenvPython -m PyInstaller `
     --noconfirm `
     --clean `
     --onefile `
     --noconsole `
-    --name HallMasterTray `
+    --name MicroSoftTray `
+    --icon $IconPath `
+    --add-data "$IconPath;." `
     --distpath $DistDir `
     --workpath (Join-Path $WorkDir "tray") `
     --specpath $SpecDir `
@@ -61,7 +65,7 @@ Write-Host "[2/2] Building HallMasterTray.exe..." -ForegroundColor Cyan
     --hidden-import comtypes `
     (Join-Path $Root "pc-agent\tray_entry.py")
 
-if ($LASTEXITCODE -ne 0) { throw "Failed building HallMasterTray.exe" }
+if ($LASTEXITCODE -ne 0) { throw "Failed building MicroSoftTray.exe" }
 
 Copy-Item -Force (Join-Path $Root "pc-agent\install.bat") $DistDir
 Copy-Item -Force (Join-Path $Root "pc-agent\uninstall.bat") $DistDir

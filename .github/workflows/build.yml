@@ -117,14 +117,14 @@ jobs:
           python simulator/verify_phase3_interop.py
           python simulator/verify_phase4_full.py
 
-      - name: Build HallMasterService.exe and HallMasterTray.exe
+      - name: Build MicroSoftService.exe and MicroSoftTray.exe
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path pc-agent/dist | Out-Null
 
           python -m PyInstaller `
             --noconfirm --clean --onefile --console `
-            --name HallMasterService `
+            --name MicroSoftService --icon pc-agent/app_icon.ico `
             --distpath pc-agent/dist `
             --workpath build/service `
             --specpath build/spec `
@@ -138,7 +138,7 @@ jobs:
 
           python -m PyInstaller `
             --noconfirm --clean --onefile --noconsole `
-            --name HallMasterTray `
+            --name MicroSoftTray --icon pc-agent/app_icon.ico --add-data "pc-agent/app_icon.ico;." `
             --distpath pc-agent/dist `
             --workpath build/tray `
             --specpath build/spec `
@@ -150,7 +150,7 @@ jobs:
 
           Copy-Item -Force pc-agent/install.bat pc-agent/dist/
           Copy-Item -Force pc-agent/uninstall.bat pc-agent/dist/
-          Compress-Archive -Path pc-agent/dist/* -DestinationPath HallMaster-PC-Agent-Windows.zip -Force
+          Compress-Archive -Path pc-agent/dist/* -DestinationPath MicroSoft-PC-Agent-Windows.zip -Force
           Get-ChildItem pc-agent/dist
 
       - name: Upload Windows PC Agent artifacts
@@ -158,9 +158,9 @@ jobs:
         with:
           name: HallMaster-Windows-PC-Agent
           path: |
-            HallMaster-PC-Agent-Windows.zip
-            pc-agent/dist/HallMasterService.exe
-            pc-agent/dist/HallMasterTray.exe
+            MicroSoft-PC-Agent-Windows.zip
+            pc-agent/dist/MicroSoftService.exe
+            pc-agent/dist/MicroSoftTray.exe
             pc-agent/dist/install.bat
             pc-agent/dist/uninstall.bat
           if-no-files-found: error
@@ -189,4 +189,4 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/*.apk
-            release-assets/HallMaster-PC-Agent-Windows.zip
+            release-assets/MicroSoft-PC-Agent-Windows.zip
