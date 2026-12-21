@@ -9,7 +9,7 @@ Tests the complete HallMaster ecosystem against /simulator/hall_simulator.py:
      - Sony Bravia (HTTP JSON-RPC + X-Auth-PSK)
      - GenericFallbackDriver (UPnP SOAP RenderingControl/AVTransport + Custom HTTP JSON)
   2. Heterogeneous Input Scene (5 TVs switched concurrently to 5 DIFFERENT target ports)
-  3. Unified Hall Scene ("إنهاء القاعة": concurrent TV powerOff + PC Blackout + Mute + Silent Shutdown Timer)
+  3. Unified Hall Scene (End Hall: concurrent TV powerOff + PC Blackout + Mute + Silent Shutdown Timer)
   4. Multi-PC UDP Discovery (8766), HTTP + WebSocket commands, and Silent Timer fire/cancel
 """
 
@@ -28,6 +28,9 @@ from typing import Any, Dict
 
 import aiohttp
 from aiohttp import web
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "pc-agent"))
@@ -139,7 +142,7 @@ async def _sony_rpc(port: int, path: str, method: str, params: list) -> Dict[str
 
 
 async def test_generic_fallback_driver_server() -> None:
-    print("[PHASE 4 — TEST 1/4] GenericFallbackDriver (UPnP SOAP + Custom HTTP JSON)...")
+    print("[PHASE 4 - TEST 1/4] GenericFallbackDriver (UPnP SOAP + Custom HTTP JSON)...")
     recorded = []
 
     async def handle_upnp(request: web.Request) -> web.Response:
@@ -192,8 +195,8 @@ async def test_generic_fallback_driver_server() -> None:
 
 
 async def test_heterogeneous_input_scene(sim: VirtualHallSimulator) -> None:
-    print("[PHASE 4 — TEST 2/4] Heterogeneous Input Scene (5 TVs -> 5 DIFFERENT Ports Concurrently)...")
-    # Scene "وضع العرض المختلط":
+    print("[PHASE 4 - TEST 2/4] Heterogeneous Input Scene (5 TVs -> 5 DIFFERENT Ports Concurrently)...")
+    # Scene "Mixed Presentation Mode":
     #   LG         -> HDMI_1
     #   Samsung    -> HDMI 3 (KEY_HDMI3)
     #   Android TV -> HDMI 2 (KEYCODE_TV_INPUT_HDMI_2)
@@ -217,7 +220,7 @@ async def test_heterogeneous_input_scene(sim: VirtualHallSimulator) -> None:
 
 
 async def test_unified_hall_scene(sim: VirtualHallSimulator) -> None:
-    print("[PHASE 4 — TEST 3/4] Unified Hall Scene ('إنهاء القاعة': All 5 TVs Off + 2 PCs Blackout/Mute/Silent Timer)...")
+    print("[PHASE 4 - TEST 3/4] Unified Hall Scene (End Hall: All 5 TVs Off + 2 PCs Blackout/Mute/Silent Timer)...")
 
     async def pc_cmd(port: int, command: str, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
         async with aiohttp.ClientSession() as s:
@@ -265,7 +268,7 @@ async def test_unified_hall_scene(sim: VirtualHallSimulator) -> None:
 
 
 async def test_udp_discovery_and_reset(sim: VirtualHallSimulator) -> None:
-    print("[PHASE 4 — TEST 4/4] Multi-PC UDP Discovery (8766) & Inspector API Reset...")
+    print("[PHASE 4 - TEST 4/4] Multi-PC UDP Discovery (8766) & Inspector API Reset...")
 
     def _probe() -> int:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

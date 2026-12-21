@@ -125,7 +125,8 @@ class SonyBraviaDriver : TvDriver {
             if (outer != null) {
                 for (i in 0 until outer.length()) {
                     val item = outer.optJSONObject(i) ?: continue
-                    val uri = item.optString("uri").ifBlank { continue }
+                    val uri = item.optString("uri")
+                    if (uri.isBlank()) continue
                     val label = item.optString("label").ifBlank { item.optString("title", uri) }
                     list.add(TvInputOption(id = uri, label = label))
                 }

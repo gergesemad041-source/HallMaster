@@ -90,7 +90,8 @@ class VidaaDriver : TvDriver {
                 val list = mutableListOf<TvInputOption>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("sourceid").ifBlank { continue }
+                    val id = obj.optString("sourceid")
+                    if (id.isBlank()) continue
                     val label = obj.optString("displayname").ifBlank { obj.optString("sourcename", id) }
                     list.add(TvInputOption(id = id, label = label))
                 }

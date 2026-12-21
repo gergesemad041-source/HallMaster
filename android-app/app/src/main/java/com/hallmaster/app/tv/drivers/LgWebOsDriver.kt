@@ -274,7 +274,8 @@ class LgWebOsDriver : TvDriver {
         val list = mutableListOf<TvInputOption>()
         for (i in 0 until devices.length()) {
             val d = devices.optJSONObject(i) ?: continue
-            val id = d.optString("id").ifBlank { continue }
+            val id = d.optString("id")
+            if (id.isBlank()) continue
             val label = d.optString("label", id).ifBlank { id }
             list.add(TvInputOption(id = id, label = label))
         }

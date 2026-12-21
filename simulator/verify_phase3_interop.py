@@ -20,6 +20,9 @@ import sys
 
 import aiohttp
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "pc-agent"))
 sys.path.insert(0, str(ROOT / "simulator"))
