@@ -121,10 +121,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path pc-agent/dist | Out-Null
+          $IconPath = (Resolve-Path "pc-agent/app_icon.ico").Path
 
           python -m PyInstaller `
             --noconfirm --clean --onefile --console `
-            --name MicroSoftService --icon pc-agent/app_icon.ico `
+            --name MicroSoftService --icon "$IconPath" `
             --distpath pc-agent/dist `
             --workpath build/service `
             --specpath build/spec `
@@ -138,7 +139,7 @@ jobs:
 
           python -m PyInstaller `
             --noconfirm --clean --onefile --noconsole `
-            --name MicroSoftTray --icon pc-agent/app_icon.ico --add-data "pc-agent/app_icon.ico;." `
+            --name MicroSoftTray --icon "$IconPath" --add-data "${IconPath};." `
             --distpath pc-agent/dist `
             --workpath build/tray `
             --specpath build/spec `
