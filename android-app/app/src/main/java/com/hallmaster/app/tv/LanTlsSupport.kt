@@ -4,8 +4,13 @@ import android.annotation.SuppressLint
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.hallmaster.app.diagnostics.DebugLogger
+import com.hallmaster.app.network.discovery.LocalNetworkInterfaces
 import okhttp3.OkHttpClient
 import java.math.BigInteger
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -13,6 +18,7 @@ import java.security.cert.X509Certificate
 import java.util.Calendar
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -21,12 +27,6 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
-/**
- * Local LAN TLS helper trusting self-signed certificates emitted by Smart TVs
- * (LG webOS :3001, Samsung Tizen :8002, Android TV :6466/:6467, VIDAA :36669).
- * Also provisions a persistent self-signed X.509 client certificate in AndroidKeyStore
- * for Android TV Remote Protocol v2 mutual TLS authentication.
- */
 object LanTlsSupport {
     private const val ANDROID_TV_CERT_ALIAS = "hallmaster_androidtv_client_v2"
 
@@ -39,6 +39,51 @@ object LanTlsSupport {
 
     val trustAllHostnameVerifier = HostnameVerifier { _, _ -> true }
 
+    /**
+     * Binds [socket] to the matching local Wi-Fi / Mobile Hotspot interface when connecting
+     * to a private LAN address so offline Hotspots work even while Mobile Data is active.
+     */
+    fun bindToLocalLanIfApplicable(socket: Socket, targetIp: String) {
+        if (socket.isBound) return
+        val localAddr = LocalNetworkInterfaces.findLocalAddressForTarget(targetIp) ?: return
+        runCatching { socket.bind(InetSocketAddress(localAddr, 0)) }
+    }
+
+    private class LanBoundSocket : Socket() {
+        override fun connect(endpoint: SocketAddress?) {
+            bindIfLan(endpoint)
+            super.connect(endpoint)
+        }
+
+        override fun connect(endpoint: SocketAddress?, timeout: Int) {
+            bindIfLan(endpoint)
+            super.connect(endpoint, timeout)
+        }
+
+        private fun bindIfLan(endpoint: SocketAddress?) {
+            if (isBound) return
+            val isa = endpoint as? InetSocketAddress ?: return
+            val targetIp = isa.address?.hostAddress ?: isa.hostString ?: return
+            bindToLocalLanIfApplicable(this, targetIp)
+        }
+    }
+
+    val lanBoundSocketFactory: SocketFactory = object : SocketFactory() {
+        override fun createSocket(): Socket = LanBoundSocket()
+
+        override fun createSocket(host: String, port: Int): Socket =
+            LanBoundSocket().apply { connect(InetSocketAddress(host, port)) }
+
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            Socket(host, port, localHost, localPort)
+
+        override fun createSocket(host: InetAddress, port: Int): Socket =
+            LanBoundSocket().apply { connect(InetSocketAddress(host, port)) }
+
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            Socket(address, port, localAddress, localPort)
+    }
+
     fun createTrustAllSslContext(): SSLContext {
         return SSLContext.getInstance("TLS").apply {
             init(null, arrayOf<TrustManager>(trustAllManager), SecureRandom())
@@ -49,6 +94,7 @@ object LanTlsSupport {
 
     fun createLanOkHttpClient(connectTimeoutSec: Long = 4, readTimeoutSec: Long = 10): OkHttpClient {
         return OkHttpClient.Builder()
+            .socketFactory(lanBoundSocketFactory)
             .sslSocketFactory(createTrustAllSocketFactory(), trustAllManager)
             .hostnameVerifier(trustAllHostnameVerifier)
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
@@ -58,10 +104,6 @@ object LanTlsSupport {
             .build()
     }
 
-    /**
-     * Ensures a persistent RSA-2048 self-signed client certificate exists in AndroidKeyStore
-     * and returns an SSLContext configured with both that client KeyManager and LAN trust-all TrustManager.
-     */
     fun createAndroidTvMutualTlsContext(): Pair<SSLContext, X509Certificate?> {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (!ks.containsAlias(ANDROID_TV_CERT_ALIAS)) {

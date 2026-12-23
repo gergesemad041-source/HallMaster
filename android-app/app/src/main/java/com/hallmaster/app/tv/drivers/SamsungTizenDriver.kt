@@ -3,6 +3,7 @@ package com.hallmaster.app.tv.drivers
 import android.util.Base64
 import com.hallmaster.app.data.db.TvDeviceEntity
 import com.hallmaster.app.diagnostics.DebugLogger
+import com.hallmaster.app.network.discovery.LocalNetworkInterfaces
 import com.hallmaster.app.tv.LanTlsSupport
 import com.hallmaster.app.tv.PairingRequirement
 import com.hallmaster.app.tv.TvCommandResult
@@ -18,13 +19,16 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlin.coroutines.resume
 
 /**
- * Real Samsung Tizen Smart TV driver implementing:
- * - REST info fetch (`GET http://IP:8001/api/v2/`)
- * - WebSocket remote control over `wss://IP:8002` (LAN trust-all TLS) and `ws://IP:8001`
- * - Persistent pairing token saved in Room DB upon `ms.channel.connect`
+ * Samsung Smart TV driver supporting:
+ * 1. Tizen Modern (wss://IP:8002 ALWAYS prioritized first so TV issues & honors persistent token — Pair ONCE!)
+ * 2. Tizen Early (ws://IP:8001 fallback)
+ * 3. Samsung Legacy 2010-2015 TCP binary protocol (port 55000) with constant device ID.
  */
 class SamsungTizenDriver : TvDriver {
     override val pairingRequirement: PairingRequirement = PairingRequirement.CONFIRM_ON_TV
@@ -38,13 +42,16 @@ class SamsungTizenDriver : TvDriver {
         pin: String?,
         onStatusMessage: (String) -> Unit
     ): TvCommandResult = withContext(Dispatchers.IO) {
-        onStatusMessage("اضغط \"سماح / Allow\" على شاشة Samsung لإتمام الاقتران...")
+        onStatusMessage("اضغط "سماح / Allow" على شاشة Samsung مرة واحدة فقط لإتمام الاقتران الدائم...")
+        if (device.port == 55000) {
+            return@withContext sendLegacyKeys(device, emptyList(), "تم الاقتران بشاشة Samsung القديمة بنجاح")
+        }
         fetchDeviceInfo(device.ipAddress)
         openAndSendKeys(
             device = device,
             keys = emptyList(),
             timeoutMs = 28_000L,
-            successMessage = "تم الاقتران بشاشة Samsung وحفظ رمز Token بنجاح"
+            successMessage = "تم الاقتران بشاشة Samsung وحفظ رمز Token الدائم بنجاح"
         )
     }
 
@@ -63,7 +70,6 @@ class SamsungTizenDriver : TvDriver {
         openAndSendKeys(device, listOf("KEY_MUTE"), successMessage = "تم تبديل كتم الصوت (Samsung)")
 
     override suspend fun setVolume(device: TvDeviceEntity, volume: Int): TvCommandResult {
-        // Tizen WebSocket API controls volume via relative KEY_VOLUP/KEY_VOLDOWN pulses
         val key = if (volume <= 0) "KEY_MUTE" else "KEY_VOLUP"
         return openAndSendKeys(device, listOf(key), successMessage = "تم إرسال أمر الصوت إلى شاشة Samsung")
     }
@@ -92,17 +98,17 @@ class SamsungTizenDriver : TvDriver {
         timeoutMs: Long = 8000L,
         successMessage: String
     ): TvCommandResult = withContext(Dispatchers.IO) {
+        if (device.port == 55000 || device.pairingToken == "legacy_55000") {
+            return@withContext sendLegacyKeys(device, keys, successMessage)
+        }
+
         val tokenParam = if (device.pairingToken.isNotBlank()) "&token=${device.pairingToken}" else ""
         val path = "/api/v2/channels/samsung.remote.control?name=$encodedAppName$tokenParam"
-        val urls = buildList {
-            if (device.port == 8001) {
-                add("ws://${device.ipAddress}:8001$path")
-                add("wss://${device.ipAddress}:8002$path")
-            } else {
-                add("wss://${device.ipAddress}:${if (device.port > 0) device.port else 8002}$path")
-                add("ws://${device.ipAddress}:8001$path")
-            }
-        }
+        // ALWAYS prefer wss://8002 first so Samsung TVs save and honor the persistent token!
+        val urls = listOf(
+            "wss://${device.ipAddress}:8002$path",
+            "ws://${device.ipAddress}:8001$path"
+        )
 
         var lastError = "تعذر الاتصال بشاشة Samsung"
         for (url in urls) {
@@ -111,6 +117,11 @@ class SamsungTizenDriver : TvDriver {
             lastError = res.message
             DebugLogger.warn("Samsung", "فشل الاتصال عبر $url: ${res.message}")
         }
+
+        // Automatic fallback to Samsung Legacy TCP port 55000 (2010-2015 models)
+        val legacyRes = sendLegacyKeys(device, keys, successMessage)
+        if (legacyRes.ok) return@withContext legacyRes
+
         TvCommandResult(ok = false, message = lastError)
     }
 
@@ -166,7 +177,7 @@ class SamsungTizenDriver : TvDriver {
                                     cont.resume(
                                         TvCommandResult(
                                             ok = false,
-                                            message = "رفضت شاشة Samsung الاتصال — اضغط \"اقتران\" ووافق على الشاشة"
+                                            message = "رفضت شاشة Samsung الاتصال — اضغط "اقتران" ووافق على الشاشة مرة واحدة"
                                         )
                                     )
                                 }
@@ -185,11 +196,70 @@ class SamsungTizenDriver : TvDriver {
                 cont.invokeOnCancellation { ws.cancel() }
             }
         }
-        // Small settle delay when sending commands before returning
         if (result?.ok == true && keys.isNotEmpty()) {
             delay(80)
         }
         return result ?: TvCommandResult(ok = false, message = "انتهت مهلة انتظار شاشة Samsung")
+    }
+
+    private fun sendLegacyKeys(
+        device: TvDeviceEntity,
+        keys: List<String>,
+        successMessage: String
+    ): TvCommandResult {
+        return try {
+            val localIp = LocalNetworkInterfaces.findLocalAddressForTarget(device.ipAddress)?.hostAddress ?: "192.168.1.2"
+            Socket().use { sock ->
+                LanTlsSupport.bindToLocalLanIfApplicable(sock, device.ipAddress)
+                sock.connect(InetSocketAddress(device.ipAddress, 55000), 2500)
+                sock.soTimeout = 3000
+                val out = sock.getOutputStream()
+
+                fun writeLenB64(buf: ByteArrayOutputStream, raw: String) {
+                    val b64 = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP).toByteArray(Charsets.UTF_8)
+                    buf.write(b64.size and 0xFF)
+                    buf.write((b64.size shr 8) and 0xFF)
+                    buf.write(b64)
+                }
+
+                fun wrapPacket(appString: String, payload: ByteArray): ByteArray {
+                    val appBytes = appString.toByteArray(Charsets.UTF_8)
+                    val pkt = ByteArrayOutputStream()
+                    pkt.write(0x00)
+                    pkt.write(appBytes.size and 0xFF)
+                    pkt.write((appBytes.size shr 8) and 0xFF)
+                    pkt.write(appBytes)
+                    pkt.write(payload.size and 0xFF)
+                    pkt.write((payload.size shr 8) and 0xFF)
+                    pkt.write(payload)
+                    return pkt.toByteArray()
+                }
+
+                val authPayload = ByteArrayOutputStream().apply {
+                    write(0x64)
+                    write(0x00)
+                    writeLenB64(this, localIp)
+                    writeLenB64(this, "HallMaster-Permanent-ID")
+                    writeLenB64(this, "HallMaster")
+                }.toByteArray()
+                out.write(wrapPacket("iphone.iapp.samsung", authPayload))
+                out.flush()
+                Thread.sleep(120)
+
+                for (k in keys) {
+                    val keyPayload = ByteArrayOutputStream().apply {
+                        write(0x00); write(0x00); write(0x00)
+                        writeLenB64(this, k)
+                    }.toByteArray()
+                    out.write(wrapPacket("iphone.iapp.samsung", keyPayload))
+                    out.flush()
+                    Thread.sleep(80)
+                }
+            }
+            TvCommandResult(ok = true, message = successMessage, updatedToken = "legacy_55000")
+        } catch (e: Exception) {
+            TvCommandResult(ok = false, message = "فشل اتصال Samsung Legacy (55000): ${e.message}")
+        }
     }
 
     private fun inputToSamsungKey(inputId: String): String {

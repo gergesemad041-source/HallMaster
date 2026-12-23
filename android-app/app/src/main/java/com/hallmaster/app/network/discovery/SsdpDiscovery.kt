@@ -166,7 +166,9 @@ class SsdpDiscovery(private val context: Context) {
             fullMeta.contains("samsung") || fullMeta.contains("tizen") -> TvBrand.SAMSUNG_TIZEN
             fullMeta.contains("sony") || fullMeta.contains("bravia") || fullMeta.contains("scalarwebapi") -> TvBrand.SONY_BRAVIA
             fullMeta.contains("hisense") || fullMeta.contains("vidaa") -> TvBrand.VIDAA
-            fullMeta.contains("android") || fullMeta.contains("google") -> TvBrand.ANDROID_TV
+            fullMeta.contains("roku") || fullMeta.contains("ecp") -> TvBrand.ROKU
+            fullMeta.contains("philips") || fullMeta.contains("jointspace") -> TvBrand.PHILIPS_JOINTSPACE
+            fullMeta.contains("android") || fullMeta.contains("google") || fullMeta.contains("tcl") || fullMeta.contains("xiaomi") || fullMeta.contains("sharp") || fullMeta.contains("tornado") || fullMeta.contains("fresh") -> TvBrand.ANDROID_TV
             else -> return null // Ignore routers / unrelated UPnP boxes
         }
 
@@ -180,6 +182,8 @@ class SsdpDiscovery(private val context: Context) {
             TvBrand.SONY_BRAVIA -> extractUrlPort(hit.location) ?: 80
             TvBrand.VIDAA -> 36669
             TvBrand.ANDROID_TV -> 6466
+            TvBrand.ROKU -> 8060
+            TvBrand.PHILIPS_JOINTSPACE -> 1925
             TvBrand.GENERIC -> 80
         }
 

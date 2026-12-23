@@ -150,4 +150,79 @@ object LocalNetworkInterfaces {
         val bcast = ipInt or mask.inv()
         return "${(bcast ushr 24) and 0xFF}.${(bcast ushr 16) and 0xFF}.${(bcast ushr 8) and 0xFF}.${bcast and 0xFF}"
     }
+
+    @Volatile
+    private var cachedInterfaces: List<ActiveLanInterface> = emptyList()
+
+    @Volatile
+    private var cachedAtMs: Long = 0L
+
+    /**
+     * Finds the local IPv4 address of the active Wi-Fi / Mobile Hotspot interface whose subnet
+     * contains [targetIp]. Used to bind outgoing LAN sockets so offline Hotspots/Wi-Fi work
+     * reliably even when Android Mobile Data is enabled.
+     */
+    fun findLocalAddressForTarget(targetIp: String): InetAddress? {
+        if (!isPrivateLanIpv4(targetIp)) return null
+        val now = System.currentTimeMillis()
+        val ifaces = if (now - cachedAtMs > 3000L || cachedInterfaces.isEmpty()) {
+            scanInterfacesQuietly().also {
+                cachedInterfaces = it
+                cachedAtMs = now
+            }
+        } else {
+            cachedInterfaces
+        }
+        val match = ifaces.firstOrNull { sameSubnet(it.localIp, targetIp, it.prefixLength) } ?: return null
+        return runCatching { InetAddress.getByName(match.localIp) }.getOrNull()
+    }
+
+    private fun scanInterfacesQuietly(): List<ActiveLanInterface> {
+        val result = mutableListOf<ActiveLanInterface>()
+        val seenIps = HashSet<String>()
+        runCatching {
+            val all = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (all.hasMoreElements()) {
+                val nif = all.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val name = nif.name.lowercase()
+                if (ignoredPrefixes.any { name.startsWith(it) }) continue
+                for (ifa in nif.interfaceAddresses) {
+                    val addr = ifa.address
+                    if (addr !is Inet4Address || addr.isLoopbackAddress) continue
+                    val ip = addr.hostAddress ?: continue
+                    if (!isPrivateLanIpv4(ip) || !seenIps.add(ip)) continue
+                    val prefixLen = ifa.networkPrefixLength.toInt().coerceIn(8, 30)
+                    val bcast = ifa.broadcast?.hostAddress ?: computeBroadcast(ip, prefixLen)
+                    val octets = ip.split(".")
+                    val subnetPrefix = if (octets.size == 4) "${octets[0]}.${octets[1]}.${octets[2]}." else ""
+                    val isHotspot = name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") ||
+                        ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.")
+                    if (hotspotPrefixes.any { name.startsWith(it) } || isPrivateLanIpv4(ip)) {
+                        result.add(ActiveLanInterface(nif.name, ip, prefixLen, bcast, subnetPrefix, isHotspot))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun ipv4ToInt(ip: String): Int? {
+        val parts = ip.split(".")
+        if (parts.size != 4) return null
+        var acc = 0
+        for (p in parts) {
+            val v = p.toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            acc = (acc shl 8) or v
+        }
+        return acc
+    }
+
+    private fun sameSubnet(ip1: String, ip2: String, prefixLen: Int): Boolean {
+        val a = ipv4ToInt(ip1) ?: return false
+        val b = ipv4ToInt(ip2) ?: return false
+        val mask = if (prefixLen <= 0) 0 else (-1 shl (32 - prefixLen.coerceIn(1, 32)))
+        return (a and mask) == (b and mask)
+    }
 }

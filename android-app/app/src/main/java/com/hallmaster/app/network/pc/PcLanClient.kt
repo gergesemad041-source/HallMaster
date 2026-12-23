@@ -19,6 +19,7 @@ class PcLanClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .socketFactory(com.hallmaster.app.tv.LanTlsSupport.lanBoundSocketFactory)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)

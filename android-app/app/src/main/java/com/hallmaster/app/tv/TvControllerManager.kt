@@ -9,6 +9,8 @@ import com.hallmaster.app.tv.drivers.GenericFallbackDriver
 import com.hallmaster.app.tv.drivers.LgWebOsDriver
 import com.hallmaster.app.tv.drivers.SamsungTizenDriver
 import com.hallmaster.app.tv.drivers.SonyBraviaDriver
+import com.hallmaster.app.tv.drivers.PhilipsJointSpaceDriver
+import com.hallmaster.app.tv.drivers.RokuDriver
 import com.hallmaster.app.tv.drivers.VidaaDriver
 import org.json.JSONArray
 
@@ -18,6 +20,8 @@ class TvDriverRegistry {
     val androidTvDriver = AndroidTvDriver()
     val vidaaDriver = VidaaDriver()
     val sonyDriver = SonyBraviaDriver()
+    val rokuDriver = RokuDriver()
+    val philipsDriver = PhilipsJointSpaceDriver()
     val genericDriver = GenericFallbackDriver()
 
     fun driverFor(brand: TvBrand): TvDriver {
@@ -27,6 +31,8 @@ class TvDriverRegistry {
             TvBrand.ANDROID_TV -> androidTvDriver
             TvBrand.VIDAA -> vidaaDriver
             TvBrand.SONY_BRAVIA -> sonyDriver
+            TvBrand.ROKU -> rokuDriver
+            TvBrand.PHILIPS_JOINTSPACE -> philipsDriver
             TvBrand.GENERIC -> genericDriver
         }
     }

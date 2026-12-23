@@ -123,6 +123,7 @@ class VidaaMqttSession private constructor(
         ): VidaaMqttSession {
             val sslCtx = LanTlsSupport.createTrustAllSslContext()
             val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
+                LanTlsSupport.bindToLocalLanIfApplicable(this, host)
                 connect(InetSocketAddress(host, port), timeoutMs)
                 soTimeout = timeoutMs
                 startHandshake()

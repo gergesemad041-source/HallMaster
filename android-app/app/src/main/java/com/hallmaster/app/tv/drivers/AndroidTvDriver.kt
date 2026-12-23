@@ -75,7 +75,8 @@ class AndroidTvDriver : TvDriver {
         try {
             val (sslCtx, clientCert) = LanTlsSupport.createAndroidTvMutualTlsContext()
             val socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                connect(InetSocketAddress(device.ipAddress, DEFAULT_PAIRING_PORT), 4000)
+                LanTlsSupport.bindToLocalLanIfApplicable(this, device.ipAddress)
+                    connect(InetSocketAddress(device.ipAddress, DEFAULT_PAIRING_PORT), 4000)
                 soTimeout = 15_000
                 startHandshake()
             }
@@ -257,6 +258,7 @@ class AndroidTvDriver : TvDriver {
             try {
                 val (sslCtx, _) = LanTlsSupport.createAndroidTvMutualTlsContext()
                 socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
+                    LanTlsSupport.bindToLocalLanIfApplicable(this, device.ipAddress)
                     connect(InetSocketAddress(device.ipAddress, port), 3500)
                     soTimeout = 4500
                     startHandshake()
@@ -299,6 +301,8 @@ class AndroidTvDriver : TvDriver {
                     )
                 )
                 AndroidTvProtoCodec.writeFramed(output, keyInject)
+                output.flush()
+                Thread.sleep(70)
 
                 DebugLogger.net("AndroidTv", "تم إرسال RemoteKeyInject($keycode) إلى ${device.ipAddress}:$port")
                 TvCommandResult(ok = true, message = "تم $labelAr (Android TV Remote v2)")
@@ -317,6 +321,7 @@ class AndroidTvDriver : TvDriver {
             try {
                 val (sslCtx, _) = LanTlsSupport.createAndroidTvMutualTlsContext()
                 socket = (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
+                    LanTlsSupport.bindToLocalLanIfApplicable(this, device.ipAddress)
                     connect(InetSocketAddress(device.ipAddress, port), 3500)
                     soTimeout = 4500
                     startHandshake()

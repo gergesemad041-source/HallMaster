@@ -152,6 +152,16 @@ class UniversalDiscoveryEngine(
             saved.firstOrNull { it.mac.equals(cand.mac, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
         }
         // 3. Same IP + Brand fallback
-        return saved.firstOrNull { it.ipAddress == cand.ipAddress && it.brand == cand.brand.name }
+        saved.firstOrNull { it.ipAddress == cand.ipAddress && it.brand == cand.brand.name }?.let { return it }
+        // 4. Same non-generic Name + Brand (preserves pairing when moving Router <-> Hotspot without ARP)
+        if (!cand.name.contains(cand.ipAddress) && cand.name.isNotBlank()) {
+            saved.firstOrNull { it.name.equals(cand.name, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
+        }
+        // 5. Single already-paired TV of this exact brand in the hall (seamless Hotspot IP migration)
+        val pairedOfBrand = saved.filter { it.brand == cand.brand.name && it.pairingToken.isNotBlank() }
+        if (pairedOfBrand.size == 1) {
+            return pairedOfBrand.first()
+        }
+        return null
     }
 }

@@ -17,6 +17,8 @@ enum class TvBrand(val labelAr: String, val defaultPort: Int) {
     ANDROID_TV("Android TV / Google TV", 6466),
     VIDAA("VIDAA (Toshiba / Hisense)", 36669),
     SONY_BRAVIA("Sony Bravia", 80),
+    ROKU("Roku TV", 8060),
+    PHILIPS_JOINTSPACE("Philips Smart TV", 1925),
     GENERIC("شاشة ذكية أخرى", 80)
 }
 

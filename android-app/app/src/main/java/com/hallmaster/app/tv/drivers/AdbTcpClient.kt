@@ -31,6 +31,7 @@ class AdbTcpClient {
             var socket: Socket? = null
             try {
                 socket = Socket().apply {
+                    com.hallmaster.app.tv.LanTlsSupport.bindToLocalLanIfApplicable(this, ip)
                     connect(InetSocketAddress(ip, port), 3000)
                     soTimeout = 4000
                 }

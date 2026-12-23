@@ -39,7 +39,7 @@ class SubnetPortScanner {
     private val httpClient = LanTlsSupport.createLanOkHttpClient(connectTimeoutSec = 1, readTimeoutSec = 2)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private val fingerprintPorts = listOf(3001, 3000, 8002, 8001, 6466, 6467, 5555, 36669, 80, 8765)
+    private val fingerprintPorts = listOf(3001, 3000, 8002, 8001, 6466, 6467, 5555, 36669, 8060, 1925, 55000, 80, 8765)
 
     suspend fun scan(
         interfaces: List<ActiveLanInterface>,
@@ -169,6 +169,54 @@ class SubnetPortScanner {
             )
         }
 
+        // 5b. Roku TV (8060)
+        if (8060 in openPorts) {
+            val rokuName = probeRokuName(ip)
+            if (rokuName != null) {
+                tvs.add(
+                    DiscoveredTvCandidate(
+                        identityKey = macHint.ifBlank { "roku:$ip" },
+                        brand = TvBrand.ROKU,
+                        name = rokuName,
+                        ipAddress = ip,
+                        port = 8060,
+                        mac = macHint,
+                        source = "port_scan"
+                    )
+                )
+            }
+        }
+
+        // 5c. Philips JointSpace (1925)
+        if (1925 in openPorts) {
+            tvs.add(
+                DiscoveredTvCandidate(
+                    identityKey = macHint.ifBlank { "philips:$ip" },
+                    brand = TvBrand.PHILIPS_JOINTSPACE,
+                    name = "شاشة Philips ($ip)",
+                    ipAddress = ip,
+                    port = 1925,
+                    mac = macHint,
+                    source = "port_scan"
+                )
+            )
+        }
+
+        // 5d. Samsung Legacy (55000 when Tizen 8001/8002 absent)
+        if (55000 in openPorts && 8001 !in openPorts && 8002 !in openPorts) {
+            tvs.add(
+                DiscoveredTvCandidate(
+                    identityKey = macHint.ifBlank { "samsung_legacy:$ip" },
+                    brand = TvBrand.SAMSUNG_TIZEN,
+                    name = "شاشة Samsung Legacy ($ip)",
+                    ipAddress = ip,
+                    port = 55000,
+                    mac = macHint,
+                    source = "port_scan"
+                )
+            )
+        }
+
         // 6. Sony Bravia (80 -> /sony/system check)
         if (80 in openPorts) {
             val sonyInfo = probeSonySystem(ip, 80)
@@ -193,6 +241,7 @@ class SubnetPortScanner {
     private fun isTcpPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {
         return try {
             Socket().use { socket ->
+                LanTlsSupport.bindToLocalLanIfApplicable(socket, ip)
                 socket.connect(InetSocketAddress(ip, port), timeoutMs)
                 true
             }
