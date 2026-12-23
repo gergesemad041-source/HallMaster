@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 :: ============================================================================
-:: Micro Soft v1.1.0 - Stealth Production Installer
+:: Micro Soft v1.1.1 - Stealth Production Installer
 :: ============================================================================
 
 net session >nul 2>&1
@@ -35,7 +35,7 @@ if not exist "%SRC_DIR%MicroSoftTray.exe" (
 )
 
 echo ==============================================================
-echo   Micro Soft v1.1.0 - Stealth Installation
+echo   Micro Soft v1.1.1 - Stealth Installation
 echo ==============================================================
 echo.
 
@@ -130,6 +130,8 @@ netsh advfirewall firewall add rule name="Micro Soft Service (TCP 8765)" dir=in 
 netsh advfirewall firewall add rule name="Micro Soft Discovery (UDP 8766)" dir=in action=allow protocol=UDP localport=8766 profile=any >nul
 
 echo [7/8] Registering MicroSoftService with automatic crash recovery...
+sc delete MicroSoftService >nul 2>&1
+timeout /t 2 /nobreak >nul
 "%INSTALL_DIR%\MicroSoftService.exe" --startup auto install >nul 2>&1
 if %errorlevel% neq 0 (
     "%INSTALL_DIR%\MicroSoftService.exe" --startup auto update >nul 2>&1
@@ -145,7 +147,7 @@ start "" "%INSTALL_DIR%\MicroSoftTray.exe"
 
 echo.
 echo ==============================================================
-echo   Micro Soft v1.1.0 installed in STEALTH mode!
+echo   Micro Soft v1.1.1 installed in STEALTH mode!
 echo   - Zero tray icon, zero desktop/Control Panel entries
 echo   - Secret Hotkey : Ctrl + Alt + Shift + M (Admin PIN)
 echo   - Local Admin   : http://127.0.0.1:8765/admin (Admin PIN)
