@@ -9,6 +9,7 @@ import com.hallmaster.app.tv.PairingRequirement
 import com.hallmaster.app.tv.TvCommandResult
 import com.hallmaster.app.tv.TvDriver
 import com.hallmaster.app.tv.TvInputOption
+import com.hallmaster.app.tv.TvPairingVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -102,7 +103,8 @@ class SamsungTizenDriver : TvDriver {
             return@withContext sendLegacyKeys(device, keys, successMessage)
         }
 
-        val tokenParam = if (device.pairingToken.isNotBlank()) "&token=${device.pairingToken}" else ""
+        val effectiveToken = device.pairingToken.trim().ifBlank { TvPairingVault.lookupToken(device).orEmpty() }
+        val tokenParam = if (effectiveToken.isNotBlank()) "&token=$effectiveToken" else ""
         val path = "/api/v2/channels/samsung.remote.control?name=$encodedAppName$tokenParam"
         // ALWAYS prefer wss://8002 first so Samsung TVs save and honor the persistent token!
         val urls = listOf(
@@ -112,7 +114,7 @@ class SamsungTizenDriver : TvDriver {
 
         var lastError = "تعذر الاتصال بشاشة Samsung"
         for (url in urls) {
-            val res = tryWebSocket(url, device.pairingToken, keys, timeoutMs, successMessage)
+            val res = tryWebSocket(device, url, effectiveToken, keys, timeoutMs, successMessage)
             if (res.ok) return@withContext res
             lastError = res.message
             DebugLogger.warn("Samsung", "فشل الاتصال عبر $url: ${res.message}")
@@ -126,6 +128,7 @@ class SamsungTizenDriver : TvDriver {
     }
 
     private suspend fun tryWebSocket(
+        device: TvDeviceEntity,
         url: String,
         savedToken: String,
         keys: List<String>,
@@ -144,7 +147,8 @@ class SamsungTizenDriver : TvDriver {
 
                             if (event == "ms.channel.connect") {
                                 val data = obj.optJSONObject("data")
-                                val newToken = data?.optString("token")?.ifBlank { null } ?: savedToken.ifBlank { null }
+                                val newToken = data?.optString("token")?.ifBlank { null } ?: obj.optString("token").ifBlank { null } ?: savedToken.ifBlank { null }
+                                if (!newToken.isNullOrBlank()) { TvPairingVault.saveToken(device, newToken) }
                                 for (k in keys) {
                                     val frame = JSONObject().apply {
                                         put("method", "ms.remote.control")

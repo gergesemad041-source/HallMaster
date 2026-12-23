@@ -6,6 +6,7 @@ import com.hallmaster.app.tv.PairingRequirement
 import com.hallmaster.app.tv.TvCommandResult
 import com.hallmaster.app.tv.TvDriver
 import com.hallmaster.app.tv.TvInputOption
+import com.hallmaster.app.tv.TvPairingVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -18,9 +19,11 @@ class VidaaDriver : TvDriver {
     override val pairingRequirement: PairingRequirement = PairingRequirement.ENTER_PIN
 
     private fun clientIdFor(device: TvDeviceEntity): String {
-        val saved = device.pairingToken.trim()
+        val saved = device.pairingToken.trim().ifBlank { TvPairingVault.lookupToken(device).orEmpty() }
         if (saved.startsWith("vidaa_")) return saved
-        return "vidaa_hm_${device.id.coerceAtLeast(1L)}"
+        val seed = device.mac.ifBlank { device.identityKey.ifBlank { device.ipAddress } }
+        val hex = seed.hashCode().toUInt().toString(16).padStart(8, '0')
+        return "vidaa_hm_$hex"
     }
 
     private fun portFor(device: TvDeviceEntity): Int =
@@ -63,7 +66,7 @@ class VidaaDriver : TvDriver {
                     TvCommandResult(
                         ok = true,
                         message = "تم الاقتران بشاشة VIDAA بنجاح",
-                        updatedToken = clientId
+                        updatedToken = clientId.also { TvPairingVault.saveToken(device, it) }
                     )
                 } else {
                     TvCommandResult(ok = false, message = "رفضت شاشة VIDAA رمز PIN المدخل")

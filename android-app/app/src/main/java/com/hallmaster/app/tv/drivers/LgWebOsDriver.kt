@@ -7,6 +7,7 @@ import com.hallmaster.app.tv.PairingRequirement
 import com.hallmaster.app.tv.TvCommandResult
 import com.hallmaster.app.tv.TvDriver
 import com.hallmaster.app.tv.TvInputOption
+import com.hallmaster.app.tv.TvPairingVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -17,17 +18,21 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 /**
- * Real LG webOS Smart TV driver implementing the SSAP WebSocket protocol
- * over both `wss://IP:3001` (with LAN trust-all TLS) and `ws://IP:3000`.
+ * Hardened LG webOS SSAP driver (wss://3001 + ws://3000) engineered for strict Pair-Once:
+ * - Uses standard valid LG webOS manifest permissions (no invalid POWER_OFF flag).
+ * - Immediately persists client-key & working port in TvPairingVault the moment "registered" arrives.
+ * - Pairing succeeds immediately upon registration (never discards key if input-list fetch fails).
+ * - Never spawns a second PROMPT popup on the fallback port once the first port prompted.
  */
 class LgWebOsDriver : TvDriver {
     override val pairingRequirement: PairingRequirement = PairingRequirement.CONFIRM_ON_TV
 
-    private val client = LanTlsSupport.createLanOkHttpClient(connectTimeoutSec = 4, readTimeoutSec = 25)
+    private val client = LanTlsSupport.createLanOkHttpClient(connectTimeoutSec = 4, readTimeoutSec = 30)
     private val seq = AtomicInteger(1)
 
     override suspend fun pair(
@@ -35,23 +40,29 @@ class LgWebOsDriver : TvDriver {
         pin: String?,
         onStatusMessage: (String) -> Unit
     ): TvCommandResult {
-        return executeSsapSession(
+        val regResult = executeSsapSession(
             device = device,
-            requestUri = "ssap://tv/getExternalInputList",
+            requestUri = null,
             requestPayload = null,
-            timeoutMs = 30_000L,
+            timeoutMs = 35_000L,
+            isPairing = true,
             onPrompt = {
-                onStatusMessage("اضغط \"موافق / قبول\" على شاشة LG الآن لإتمام الاقتران...")
+                onStatusMessage("اضغط (موافق / قبول) على شاشة LG مرة واحدة فقط لإتمام الاقتران الدائم...")
             }
-        ) { respPayload, newKey ->
-            val inputs = parseInputs(respPayload)
+        ) { _, newKey ->
             TvCommandResult(
                 ok = true,
-                message = "تم الاقتران بشاشة LG بنجاح وحفظ مفتاح الاتصال",
-                updatedToken = newKey,
-                fetchedInputs = inputs.ifEmpty { null }
+                message = "تم الاقتران بشاشة LG بنجاح وحفظ مفتاح الاتصال الدائم",
+                updatedToken = newKey
             )
         }
+
+        if (!regResult.ok) return regResult
+
+        // Best-effort input list fetch using the newly saved client-key (never fails pairing!)
+        val hydrated = device.copy(pairingToken = regResult.updatedToken ?: device.pairingToken)
+        val inputs = runCatching { listInputs(hydrated).getOrNull() }.getOrNull()
+        return regResult.copy(fetchedInputs = inputs?.ifEmpty { null })
     }
 
     override suspend fun powerOff(device: TvDeviceEntity): TvCommandResult {
@@ -62,9 +73,14 @@ class LgWebOsDriver : TvDriver {
 
     override suspend fun listInputs(device: TvDeviceEntity): Result<List<TvInputOption>> {
         var parsed: List<TvInputOption> = emptyList()
-        val res = executeSsapSession(device, "ssap://tv/getExternalInputList", null) { payload, _ ->
+        val res = executeSsapSession(device, "ssap://tv/getExternalInputList", null) { payload, newKey ->
             parsed = parseInputs(payload)
-            TvCommandResult(ok = true, message = "تم جلب ${parsed.size} مدخل", fetchedInputs = parsed)
+            TvCommandResult(
+                ok = true,
+                message = "تم جلب ${parsed.size} مدخل",
+                updatedToken = newKey,
+                fetchedInputs = parsed
+            )
         }
         return if (res.ok) Result.success(parsed) else Result.failure(IllegalStateException(res.message))
     }
@@ -104,40 +120,73 @@ class LgWebOsDriver : TvDriver {
         }
     }
 
+    private data class EndpointCandidate(val url: String, val port: Int)
+
     private suspend fun executeSsapSession(
         device: TvDeviceEntity,
-        requestUri: String,
+        requestUri: String?,
         requestPayload: JSONObject?,
         timeoutMs: Long = 10_000L,
+        isPairing: Boolean = false,
         onPrompt: () -> Unit = {},
         onSuccess: (responsePayload: JSONObject, updatedClientKey: String?) -> TvCommandResult
     ): TvCommandResult = withContext(Dispatchers.IO) {
+        val effectiveKey = device.pairingToken.trim()
+            .ifBlank { TvPairingVault.lookupToken(device).orEmpty() }
+        val preferredPort = TvPairingVault.lookupPreferredPort(device) ?: device.port
+
         val endpoints = buildList {
-            if (device.port == 3000) {
-                add("ws://${device.ipAddress}:3000/")
-                add("wss://${device.ipAddress}:3001/")
+            if (preferredPort == 3000) {
+                add(EndpointCandidate("ws://${device.ipAddress}:3000/", 3000))
+                add(EndpointCandidate("wss://${device.ipAddress}:3001/", 3001))
             } else {
-                add("wss://${device.ipAddress}:${if (device.port > 0) device.port else 3001}/")
-                add("ws://${device.ipAddress}:3000/")
+                val p = if (preferredPort > 0 && preferredPort != 3000) preferredPort else 3001
+                add(EndpointCandidate("wss://${device.ipAddress}:$p/", p))
+                add(EndpointCandidate("ws://${device.ipAddress}:3000/", 3000))
             }
         }
 
+        DebugLogger.net(
+            "LgWebOs",
+            "بدء جلسة LG (${device.ipAddress}) [cmd=${requestUri ?: "PAIR"}] savedKey=${if (effectiveKey.isNotBlank()) "YES(${effectiveKey.length})" else "EMPTY"}"
+        )
+
         var lastError = "تعذر الاتصال بشاشة LG"
-        for (url in endpoints) {
-            val attempt = trySingleEndpoint(url, device.pairingToken, requestUri, requestPayload, timeoutMs, onPrompt, onSuccess)
+        for (ep in endpoints) {
+            val prompted = AtomicBoolean(false)
+            val attempt = trySingleEndpoint(
+                device = device,
+                endpoint = ep,
+                savedClientKey = effectiveKey,
+                requestUri = requestUri,
+                requestPayload = requestPayload,
+                timeoutMs = timeoutMs,
+                isPairing = isPairing,
+                onPrompt = {
+                    prompted.set(true)
+                    onPrompt()
+                },
+                onSuccess = onSuccess
+            )
             if (attempt.ok) return@withContext attempt
             lastError = attempt.message
-            DebugLogger.warn("LgWebOs", "فشل $url لـ [$requestUri]: ${attempt.message}")
+            // If this port already connected and showed PROMPT on TV, do NOT hit the other port!
+            if (prompted.get()) {
+                return@withContext attempt
+            }
+            DebugLogger.warn("LgWebOs", "فشل ${ep.url} لـ [${requestUri ?: "PAIR"}]: ${attempt.message}")
         }
         TvCommandResult(ok = false, message = lastError)
     }
 
     private suspend fun trySingleEndpoint(
-        url: String,
+        device: TvDeviceEntity,
+        endpoint: EndpointCandidate,
         savedClientKey: String,
-        requestUri: String,
+        requestUri: String?,
         requestPayload: JSONObject?,
         timeoutMs: Long,
+        isPairing: Boolean,
         onPrompt: () -> Unit,
         onSuccess: (JSONObject, String?) -> TvCommandResult
     ): TvCommandResult {
@@ -147,10 +196,10 @@ class LgWebOsDriver : TvDriver {
 
         val result = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<TvCommandResult> { cont ->
-                val wsReq = Request.Builder().url(url).build()
+                val wsReq = Request.Builder().url(endpoint.url).build()
                 val ws = client.newWebSocket(wsReq, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
-                        DebugLogger.net("LgWebOs", "تم فتح اتصال SSAP مع $url")
+                        DebugLogger.net("LgWebOs", "تم فتح اتصال SSAP مع ${endpoint.url}")
                         val registerMsg = buildRegisterManifest(regId, savedClientKey)
                         webSocket.send(registerMsg.toString())
                     }
@@ -189,7 +238,20 @@ class LgWebOsDriver : TvDriver {
                                 "registered" -> {
                                     val key = payload.optString("client-key").ifBlank { negotiatedKey }
                                     negotiatedKey = key
-                                    DebugLogger.net("LgWebOs", "تم التحقق من client-key — إرسال $requestUri")
+                                    if (!key.isNullOrBlank()) {
+                                        TvPairingVault.saveToken(device, key)
+                                    }
+                                    TvPairingVault.savePreferredPort(device, endpoint.port)
+                                    DebugLogger.net("LgWebOs", "تم قبول client-key وحفظه دائماً (port=${endpoint.port})")
+
+                                    if (isPairing || requestUri == null) {
+                                        webSocket.close(1000, "paired")
+                                        if (cont.isActive) {
+                                            cont.resume(onSuccess(payload, negotiatedKey))
+                                        }
+                                        return
+                                    }
+
                                     val cmdFrame = JSONObject().apply {
                                         put("type", "request")
                                         put("id", reqId)
@@ -223,35 +285,44 @@ class LgWebOsDriver : TvDriver {
                 cont.invokeOnCancellation { ws.cancel() }
             }
         }
-        return result ?: TvCommandResult(ok = false, message = "انتهت مهلة انتظار شاشة LG ($url)")
+        return result ?: TvCommandResult(
+            ok = false,
+            message = "انتهت مهلة انتظار شاشة LG (${endpoint.url})",
+            updatedToken = negotiatedKey
+        )
     }
 
     private fun buildRegisterManifest(regId: String, savedClientKey: String): JSONObject {
+        // Exact standard LG webOS Connect SDK permissions (removing non-standard POWER_OFF!)
         val permissions = JSONArray(
             listOf(
                 "LAUNCH",
                 "LAUNCH_WEBAPP",
                 "APP_TO_APP",
                 "CLOSE",
+                "TEST_OPEN",
+                "TEST_PROTECTED",
                 "CONTROL_AUDIO",
                 "CONTROL_DISPLAY",
                 "CONTROL_INPUT_JOYSTICK",
+                "CONTROL_INPUT_MEDIA_RECORDING",
                 "CONTROL_INPUT_MEDIA_PLAYBACK",
                 "CONTROL_INPUT_TV",
                 "CONTROL_POWER",
-                "POWER_OFF",
                 "READ_APP_STATUS",
                 "READ_CURRENT_CHANNEL",
                 "READ_INPUT_DEVICE_LIST",
-                "READ_INSTALLED_APPS",
-                "READ_POWER_STATE",
+                "READ_NETWORK_STATE",
                 "READ_RUNNING_APPS",
-                "WRITE_NOTIFICATION_TOAST"
+                "READ_TV_CHANNEL_LIST",
+                "WRITE_NOTIFICATION_TOAST",
+                "READ_POWER_STATE",
+                "READ_COUNTRY_INFO"
             )
         )
         val manifest = JSONObject().apply {
             put("manifestVersion", 1)
-            put("appVersion", "1.0.0")
+            put("appVersion", "1.1")
             put("permissions", permissions)
         }
         val payload = JSONObject().apply {

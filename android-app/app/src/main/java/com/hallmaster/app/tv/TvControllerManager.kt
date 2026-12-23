@@ -7,10 +7,10 @@ import com.hallmaster.app.diagnostics.DebugLogger
 import com.hallmaster.app.tv.drivers.AndroidTvDriver
 import com.hallmaster.app.tv.drivers.GenericFallbackDriver
 import com.hallmaster.app.tv.drivers.LgWebOsDriver
-import com.hallmaster.app.tv.drivers.SamsungTizenDriver
-import com.hallmaster.app.tv.drivers.SonyBraviaDriver
 import com.hallmaster.app.tv.drivers.PhilipsJointSpaceDriver
 import com.hallmaster.app.tv.drivers.RokuDriver
+import com.hallmaster.app.tv.drivers.SamsungTizenDriver
+import com.hallmaster.app.tv.drivers.SonyBraviaDriver
 import com.hallmaster.app.tv.drivers.VidaaDriver
 import org.json.JSONArray
 
@@ -44,12 +44,21 @@ class TvControllerManager(
 ) {
     fun supportsBrand(brand: TvBrand): Boolean = true
 
+    private fun hydrate(tv: TvDeviceEntity): TvDeviceEntity {
+        val vaultedToken = TvPairingVault.lookupToken(tv)
+        val vaultedPort = TvPairingVault.lookupPreferredPort(tv)
+        val token = tv.pairingToken.ifBlank { vaultedToken.orEmpty() }
+        val port = if (vaultedPort != null && tv.tvBrand() == TvBrand.LG_WEBOS) vaultedPort else tv.port
+        return tv.copy(pairingToken = token, port = port)
+    }
+
     suspend fun initiatePairingPromptIfNeeded(tv: TvDeviceEntity): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
         return when (driver) {
-            is AndroidTvDriver -> driver.initiatePairingPrompt(tv)
-            is VidaaDriver -> driver.pair(tv, pin = null)
-            is SonyBraviaDriver -> driver.pair(tv, pin = null)
+            is AndroidTvDriver -> driver.initiatePairingPrompt(target)
+            is VidaaDriver -> driver.pair(target, pin = null)
+            is SonyBraviaDriver -> driver.pair(target, pin = null)
             else -> TvCommandResult(ok = true, message = "جاهز للاقتران")
         }
     }
@@ -59,57 +68,73 @@ class TvControllerManager(
         pin: String? = null,
         onStatusMessage: (String) -> Unit = {}
     ): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.pair(tv, pin, onStatusMessage)
-        persistUpdates(tv, res, updatedPsk = if (driver is SonyBraviaDriver && res.ok) res.updatedToken else null)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.pair(target, pin, onStatusMessage)
+        persistUpdates(target, res, updatedPsk = if (driver is SonyBraviaDriver && res.ok) res.updatedToken else null)
         return res
     }
 
     suspend fun powerOff(tv: TvDeviceEntity): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.powerOff(tv)
-        persistUpdates(tv, res)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.powerOff(target)
+        persistUpdates(target, res)
         return res
     }
 
     suspend fun fetchInputs(tv: TvDeviceEntity): Result<List<TvInputOption>> {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.listInputs(tv)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.listInputs(target)
         res.onSuccess { inputs ->
-            if (inputs.isNotEmpty()) {
+            val vaultedToken = TvPairingVault.lookupToken(target).orEmpty()
+            val token = target.pairingToken.ifBlank { vaultedToken }
+            if (inputs.isNotEmpty() || token != tv.pairingToken) {
                 val arr = JSONArray()
                 inputs.forEach { arr.put(it.id) }
-                repository.saveTv(tv.copy(availableInputsJson = arr.toString(), isOnline = true, lastSeenAt = System.currentTimeMillis()))
+                repository.saveTv(
+                    target.copy(
+                        pairingToken = token,
+                        availableInputsJson = if (inputs.isNotEmpty()) arr.toString() else target.availableInputsJson,
+                        isOnline = true,
+                        lastSeenAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
         return res
     }
 
     suspend fun switchInput(tv: TvDeviceEntity, inputId: String): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.switchInput(tv, inputId)
-        persistUpdates(tv, res, newInput = if (res.ok) inputId else null)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.switchInput(target, inputId)
+        persistUpdates(target, res, newInput = if (res.ok) inputId else null)
         return res
     }
 
     suspend fun setMute(tv: TvDeviceEntity, mute: Boolean): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.setMute(tv, mute)
-        persistUpdates(tv, res)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.setMute(target, mute)
+        persistUpdates(target, res)
         return res
     }
 
     suspend fun volumeUp(tv: TvDeviceEntity): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.volumeUp(tv)
-        persistUpdates(tv, res)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.volumeUp(target)
+        persistUpdates(target, res)
         return res
     }
 
     suspend fun volumeDown(tv: TvDeviceEntity): TvCommandResult {
-        val driver = registry.driverFor(tv.tvBrand())
-        val res = driver.volumeDown(tv)
-        persistUpdates(tv, res)
+        val target = hydrate(tv)
+        val driver = registry.driverFor(target.tvBrand())
+        val res = driver.volumeDown(target)
+        persistUpdates(target, res)
         return res
     }
 
@@ -119,24 +144,34 @@ class TvControllerManager(
         newInput: String? = null,
         updatedPsk: String? = null
     ) {
-        val token = res.updatedToken?.takeIf { it.isNotBlank() } ?: tv.pairingToken
+        val vaulted = TvPairingVault.lookupToken(tv)
+        val token = res.updatedToken?.takeIf { it.isNotBlank() }
+            ?: tv.pairingToken.takeIf { it.isNotBlank() }
+            ?: vaulted.orEmpty()
         val psk = updatedPsk?.takeIf { it.isNotBlank() } ?: tv.psk
         val inputsJson = res.fetchedInputs?.takeIf { it.isNotEmpty() }?.let { list ->
             JSONArray().apply { list.forEach { put(it.id) } }.toString()
         } ?: tv.availableInputsJson
 
+        val preferredPort = TvPairingVault.lookupPreferredPort(tv)
+        val finalPort = if (preferredPort != null && tv.tvBrand() == TvBrand.LG_WEBOS) preferredPort else tv.port
+
         val updated = tv.copy(
             pairingToken = token,
             psk = psk,
+            port = finalPort,
             availableInputsJson = inputsJson,
             lastInput = newInput ?: tv.lastInput,
             isOnline = if (res.ok) true else tv.isOnline,
             lastSeenAt = if (res.ok) System.currentTimeMillis() else tv.lastSeenAt
         )
+        if (token.isNotBlank()) {
+            TvPairingVault.saveToken(updated, token)
+        }
         if (updated != tv) {
             repository.saveTv(updated)
             if (res.updatedToken != null) {
-                DebugLogger.info("TvManager", "تم حفظ مفتاح اقتران ${tv.name} في قاعدة البيانات")
+                DebugLogger.info("TvManager", "تم حفظ مفتاح اقتران ${tv.name} في قاعدة البيانات والخزنة الدائمة")
             }
         }
     }

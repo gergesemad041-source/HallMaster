@@ -266,31 +266,7 @@ class AndroidTvDriver : TvDriver {
                 val input = socket.inputStream
                 val output = socket.outputStream
 
-                // 1. Read TV's initial RemoteConfigure
-                AndroidTvProtoCodec.readFramed(input)
-
-                // 2. Send client RemoteConfigure (field 1)
-                val devInfo = AndroidTvProtoCodec.concat(
-                    AndroidTvProtoCodec.fieldString(1, "HallMaster"),
-                    AndroidTvProtoCodec.fieldString(2, "HallMaster"),
-                    AndroidTvProtoCodec.fieldVarint(3, 1),
-                    AndroidTvProtoCodec.fieldString(4, "1.0"),
-                    AndroidTvProtoCodec.fieldString(5, "com.hallmaster.app"),
-                    AndroidTvProtoCodec.fieldString(6, "1.0.0")
-                )
-                val cfgMsg = AndroidTvProtoCodec.fieldBytes(
-                    1,
-                    AndroidTvProtoCodec.concat(
-                        AndroidTvProtoCodec.fieldVarint(1, 622),
-                        AndroidTvProtoCodec.fieldBytes(2, devInfo)
-                    )
-                )
-                AndroidTvProtoCodec.writeFramed(output, cfgMsg)
-
-                // 3. Read RemoteSetActive + send client RemoteSetActive
-                AndroidTvProtoCodec.readFramed(input)
-                val setActive = AndroidTvProtoCodec.fieldBytes(2, AndroidTvProtoCodec.fieldVarint(1, 622))
-                AndroidTvProtoCodec.writeFramed(output, setActive)
+                completeRemoteV2Handshake(input, output)
 
                 // 4. Send RemoteKeyInject (field 10: key_code=1, direction=3 SHORT)
                 val keyInject = AndroidTvProtoCodec.fieldBytes(
@@ -326,10 +302,7 @@ class AndroidTvDriver : TvDriver {
                     soTimeout = 4500
                     startHandshake()
                 }
-                AndroidTvProtoCodec.readFramed(socket.inputStream)
-                val cfg = AndroidTvProtoCodec.fieldBytes(1, AndroidTvProtoCodec.fieldVarint(1, 622))
-                AndroidTvProtoCodec.writeFramed(socket.outputStream, cfg)
-                AndroidTvProtoCodec.readFramed(socket.inputStream)
+                completeRemoteV2Handshake(socket.inputStream, socket.outputStream)
 
                 val volMsg = AndroidTvProtoCodec.fieldBytes(
                     50,
@@ -394,4 +367,49 @@ class AndroidTvDriver : TvDriver {
             else -> KEYCODE_TV_INPUT
         }
     }
+
+    private fun completeRemoteV2Handshake(input: java.io.InputStream, output: java.io.OutputStream) {
+        val devInfo = AndroidTvProtoCodec.concat(
+            AndroidTvProtoCodec.fieldString(1, "HallMaster"),
+            AndroidTvProtoCodec.fieldString(2, "HallMaster"),
+            AndroidTvProtoCodec.fieldVarint(3, 1),
+            AndroidTvProtoCodec.fieldString(4, "1.0"),
+            AndroidTvProtoCodec.fieldString(5, "com.hallmaster.app"),
+            AndroidTvProtoCodec.fieldString(6, "1.1.2")
+        )
+        val cfgMsg = AndroidTvProtoCodec.fieldBytes(
+            1,
+            AndroidTvProtoCodec.concat(
+                AndroidTvProtoCodec.fieldVarint(1, 622),
+                AndroidTvProtoCodec.fieldBytes(2, devInfo)
+            )
+        )
+        val setActive = AndroidTvProtoCodec.fieldBytes(2, AndroidTvProtoCodec.fieldVarint(1, 622))
+        var sentConfig = false
+        for (step in 0 until 8) {
+            val frame = AndroidTvProtoCodec.readFramed(input) ?: break
+            val fields = AndroidTvProtoCodec.decodeFields(frame)
+            if (8 in fields) {
+                val pingBody = fields[8]?.firstOrNull() as? ByteArray ?: ByteArray(0)
+                AndroidTvProtoCodec.writeFramed(output, AndroidTvProtoCodec.fieldBytes(9, pingBody))
+                output.flush()
+            }
+            if (1 in fields && !sentConfig) {
+                AndroidTvProtoCodec.writeFramed(output, cfgMsg)
+                output.flush()
+                sentConfig = true
+            }
+            if (2 in fields) {
+                AndroidTvProtoCodec.writeFramed(output, setActive)
+                output.flush()
+                return
+            }
+        }
+        if (!sentConfig) {
+            AndroidTvProtoCodec.writeFramed(output, cfgMsg)
+        }
+        AndroidTvProtoCodec.writeFramed(output, setActive)
+        output.flush()
+    }
+
 }

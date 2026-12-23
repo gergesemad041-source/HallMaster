@@ -5,6 +5,7 @@ import com.hallmaster.app.data.db.TvBrand
 import com.hallmaster.app.data.db.TvDeviceEntity
 import com.hallmaster.app.data.repository.HallRepository
 import com.hallmaster.app.diagnostics.DebugLogger
+import com.hallmaster.app.tv.TvPairingVault
 import com.hallmaster.app.network.pc.DiscoveredPc
 import com.hallmaster.app.network.pc.PcUdpDiscovery
 import kotlinx.coroutines.async
@@ -127,7 +128,11 @@ class UniversalDiscoveryEngine(
                     lastSeenAt = now
                 )
             }
-            repository.saveTv(entity)
+            val finalEntity = if (entity.pairingToken.isBlank()) {
+                val vaulted = TvPairingVault.lookupToken(entity)
+                if (!vaulted.isNullOrBlank()) entity.copy(pairingToken = vaulted) else entity
+            } else entity
+            repository.saveTv(finalEntity)
         }
 
         DebugLogger.info(

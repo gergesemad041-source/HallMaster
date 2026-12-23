@@ -319,4 +319,19 @@ class SubnetPortScanner {
             }
         }.getOrNull()
     }
+
+    private fun probeRokuName(ip: String): String? {
+        return runCatching {
+            val req = Request.Builder().url("http://$ip:8060/query/device-info").get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body?.string().orEmpty()
+                if (!body.contains("roku", ignoreCase = true) && !body.contains("device-info", ignoreCase = true)) {
+                    return@runCatching null
+                }
+                val m = Regex("<friendly-device-name>([^<]+)</friendly-device-name>").find(body)
+                m?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null } ?: "شاشة Roku ($ip)"
+            }
+        }.getOrNull()
+    }
 }

@@ -40,6 +40,7 @@ class HallMasterApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.hallmaster.app.tv.TvPairingVault.init(this)
         createNotificationChannels()
 
         database = HallMasterDatabase.getInstance(this)
