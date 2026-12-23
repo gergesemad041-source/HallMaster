@@ -42,7 +42,7 @@ class SamsungTizenDriver : TvDriver {
         pin: String?,
         onStatusMessage: (String) -> Unit
     ): TvCommandResult = withContext(Dispatchers.IO) {
-        onStatusMessage("اضغط "سماح / Allow" على شاشة Samsung مرة واحدة فقط لإتمام الاقتران الدائم...")
+        onStatusMessage("اضغط سماح / Allow على شاشة Samsung مرة واحدة فقط لإتمام الاقتران الدائم...")
         if (device.port == 55000) {
             return@withContext sendLegacyKeys(device, emptyList(), "تم الاقتران بشاشة Samsung القديمة بنجاح")
         }
