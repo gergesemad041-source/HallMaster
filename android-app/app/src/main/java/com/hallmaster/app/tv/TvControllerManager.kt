@@ -71,7 +71,7 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.pair(target, pin, onStatusMessage)
-        persistUpdates(target, res, updatedPsk = if (driver is SonyBraviaDriver && res.ok) res.updatedToken else null)
+        persistUpdates(tv, target, res, updatedPsk = if (driver is SonyBraviaDriver && res.ok) res.updatedToken else null)
         return res
     }
 
@@ -79,7 +79,7 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.powerOff(target)
-        persistUpdates(target, res)
+        persistUpdates(tv, target, res, forceOfflineOnSuccess = true)
         return res
     }
 
@@ -90,17 +90,22 @@ class TvControllerManager(
         res.onSuccess { inputs ->
             val vaultedToken = TvPairingVault.lookupToken(target).orEmpty()
             val token = target.pairingToken.ifBlank { vaultedToken }
-            if (inputs.isNotEmpty() || token != tv.pairingToken) {
-                val arr = JSONArray()
-                inputs.forEach { arr.put(it.id) }
-                repository.saveTv(
-                    target.copy(
-                        pairingToken = token,
-                        availableInputsJson = if (inputs.isNotEmpty()) arr.toString() else target.availableInputsJson,
-                        isOnline = true,
-                        lastSeenAt = System.currentTimeMillis()
-                    )
-                )
+            val arr = JSONArray()
+            inputs.forEach { arr.put(it.id) }
+            val updated = target.copy(
+                pairingToken = token,
+                availableInputsJson = if (inputs.isNotEmpty()) arr.toString() else target.availableInputsJson,
+                isOnline = true,
+                lastSeenAt = System.currentTimeMillis()
+            )
+            if (token.isNotBlank()) {
+                TvPairingVault.saveToken(updated, token)
+            }
+            repository.saveTv(updated)
+        }.onFailure { err ->
+            val msg = err.message.orEmpty()
+            if (!isAuthOnlyMessage(msg) && tv.isOnline) {
+                repository.saveTv(tv.copy(isOnline = false))
             }
         }
         return res
@@ -110,7 +115,7 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.switchInput(target, inputId)
-        persistUpdates(target, res, newInput = if (res.ok) inputId else null)
+        persistUpdates(tv, target, res, newInput = if (res.ok) inputId else null)
         return res
     }
 
@@ -118,7 +123,7 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.setMute(target, mute)
-        persistUpdates(target, res)
+        persistUpdates(tv, target, res)
         return res
     }
 
@@ -126,7 +131,7 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.volumeUp(target)
-        persistUpdates(target, res)
+        persistUpdates(tv, target, res)
         return res
     }
 
@@ -134,44 +139,61 @@ class TvControllerManager(
         val target = hydrate(tv)
         val driver = registry.driverFor(target.tvBrand())
         val res = driver.volumeDown(target)
-        persistUpdates(target, res)
+        persistUpdates(tv, target, res)
         return res
     }
 
+    private fun isAuthOnlyMessage(message: String): Boolean {
+        return message.contains("رفضت") ||
+            message.contains("اقتران") ||
+            message.contains("PIN", ignoreCase = true) ||
+            message.contains("PSK", ignoreCase = true) ||
+            message.contains("موافق")
+    }
+
     private suspend fun persistUpdates(
-        tv: TvDeviceEntity,
+        originalTv: TvDeviceEntity,
+        hydratedTv: TvDeviceEntity,
         res: TvCommandResult,
         newInput: String? = null,
-        updatedPsk: String? = null
+        updatedPsk: String? = null,
+        forceOfflineOnSuccess: Boolean = false
     ) {
-        val vaulted = TvPairingVault.lookupToken(tv)
+        val vaulted = TvPairingVault.lookupToken(hydratedTv)
         val token = res.updatedToken?.takeIf { it.isNotBlank() }
-            ?: tv.pairingToken.takeIf { it.isNotBlank() }
+            ?: hydratedTv.pairingToken.takeIf { it.isNotBlank() }
             ?: vaulted.orEmpty()
-        val psk = updatedPsk?.takeIf { it.isNotBlank() } ?: tv.psk
+        val psk = updatedPsk?.takeIf { it.isNotBlank() } ?: hydratedTv.psk
         val inputsJson = res.fetchedInputs?.takeIf { it.isNotEmpty() }?.let { list ->
             JSONArray().apply { list.forEach { put(it.id) } }.toString()
-        } ?: tv.availableInputsJson
+        } ?: hydratedTv.availableInputsJson
 
-        val preferredPort = TvPairingVault.lookupPreferredPort(tv)
-        val finalPort = if (preferredPort != null && tv.tvBrand() == TvBrand.LG_WEBOS) preferredPort else tv.port
+        val preferredPort = TvPairingVault.lookupPreferredPort(hydratedTv)
+        val finalPort = if (preferredPort != null && hydratedTv.tvBrand() == TvBrand.LG_WEBOS) preferredPort else hydratedTv.port
 
-        val updated = tv.copy(
+        val newOnline = when {
+            res.ok && forceOfflineOnSuccess -> false
+            res.ok -> true
+            isAuthOnlyMessage(res.message) -> true
+            else -> false
+        }
+
+        val updated = hydratedTv.copy(
             pairingToken = token,
             psk = psk,
             port = finalPort,
             availableInputsJson = inputsJson,
-            lastInput = newInput ?: tv.lastInput,
-            isOnline = if (res.ok) true else tv.isOnline,
-            lastSeenAt = if (res.ok) System.currentTimeMillis() else tv.lastSeenAt
+            lastInput = newInput ?: hydratedTv.lastInput,
+            isOnline = newOnline,
+            lastSeenAt = if (res.ok) System.currentTimeMillis() else hydratedTv.lastSeenAt
         )
         if (token.isNotBlank()) {
             TvPairingVault.saveToken(updated, token)
         }
-        if (updated != tv) {
+        if (updated != originalTv) {
             repository.saveTv(updated)
             if (res.updatedToken != null) {
-                DebugLogger.info("TvManager", "تم حفظ مفتاح اقتران ${tv.name} في قاعدة البيانات والخزنة الدائمة")
+                DebugLogger.info("TvManager", "تم حفظ مفتاح اقتران ${originalTv.name} في قاعدة البيانات والخزنة الدائمة")
             }
         }
     }

@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 :: ============================================================================
-:: Micro Soft v1.1.2 - Stealth Production Installer
+:: Micro Soft v1.1.3 - Stealth Production Installer
 :: ============================================================================
 
 net session >nul 2>&1
@@ -35,7 +35,7 @@ if not exist "%SRC_DIR%MicroSoftTray.exe" (
 )
 
 echo ==============================================================
-echo   Micro Soft v1.1.2 - Stealth Installation
+echo   Micro Soft v1.1.3 - Stealth Installation
 echo ==============================================================
 echo.
 
@@ -147,7 +147,7 @@ start "" "%INSTALL_DIR%\MicroSoftTray.exe"
 
 echo.
 echo ==============================================================
-echo   Micro Soft v1.1.2 installed in STEALTH mode!
+echo   Micro Soft v1.1.3 installed in STEALTH mode!
 echo   - Zero tray icon, zero desktop/Control Panel entries
 echo   - Secret Hotkey : Ctrl + Alt + Shift + M (Admin PIN)
 echo   - Local Admin   : http://127.0.0.1:8765/admin (Admin PIN)

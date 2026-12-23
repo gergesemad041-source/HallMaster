@@ -5,9 +5,9 @@ import com.hallmaster.app.data.db.TvBrand
 import com.hallmaster.app.data.db.TvDeviceEntity
 import com.hallmaster.app.data.repository.HallRepository
 import com.hallmaster.app.diagnostics.DebugLogger
-import com.hallmaster.app.tv.TvPairingVault
 import com.hallmaster.app.network.pc.DiscoveredPc
 import com.hallmaster.app.network.pc.PcUdpDiscovery
+import com.hallmaster.app.tv.TvPairingVault
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -17,16 +17,6 @@ data class UniversalDiscoverySummary(
     val discoveredTvs: List<DiscoveredTvCandidate>
 )
 
-/**
- * Runs all 4 discovery strategies in parallel across all active Wi-Fi AND Mobile Hotspot interfaces:
- *  1. SSDP (239.255.255.250:1900)
- *  2. mDNS (Android NsdManager: _androidtvremote2._tcp & _googlecast._tcp)
- *  3. UDP Broadcast (8766 -> HallMaster PC Agents)
- *  4. Active-Host & Port Fingerprinting fallback (3000/3001, 8001/8002, 6466/6467, 5555, 36669, 80, 8765)
- *
- * Maps persistent identities (MAC / UDN / device_id) to dynamic Hotspot IPs in Room DB without losing
- * saved pairing keys, tokens, or input scene mappings.
- */
 class UniversalDiscoveryEngine(
     context: Context,
     private val repository: HallRepository,
@@ -60,7 +50,7 @@ class UniversalDiscoveryEngine(
         val udpPcs = udpPcJob.await()
         val subnetResult = subnetJob.await()
 
-        // Merge PCs by persistent deviceId
+        // 1. Merge PCs and mark any previously saved PC that did not respond as offline
         val mergedPcs = LinkedHashMap<String, DiscoveredPc>()
         (udpPcs + subnetResult.pcs).forEach { pc ->
             mergedPcs[pc.deviceId] = pc
@@ -77,8 +67,14 @@ class UniversalDiscoveryEngine(
                 bluetoothAddress = pc.btAddress
             )
         }
+        val onlinePcIds = mergedPcs.keys
+        for (pc in existingPcs) {
+            if (pc.deviceId !in onlinePcIds && pc.isOnline) {
+                repository.updatePcOnline(pc.id, false)
+            }
+        }
 
-        // Merge TVs intelligently: prefer SSDP/mDNS richer metadata over port-scan fallback
+        // 2. Merge TVs intelligently: prefer SSDP/mDNS richer metadata over port-scan fallback
         val mergedTvs = LinkedHashMap<String, DiscoveredTvCandidate>()
         for (cand in subnetResult.tvs) {
             val mac = cand.mac.ifBlank { arpTable[cand.ipAddress].orEmpty() }
@@ -97,12 +93,14 @@ class UniversalDiscoveryEngine(
             )
         }
 
-        // Persist TVs into Room while remapping dynamic Hotspot IPs to existing persistent identities
+        // 3. Persist discovered TVs while remapping dynamic Hotspot IPs & preserving pairing tokens
         val savedTvs = repository.getTvs(hallId)
+        val seenSavedTvIds = HashSet<Long>()
         for (tv in mergedTvs.values) {
-            val match = findMatchingSavedTv(savedTvs, tv)
+            val match = findMatchingSavedTv(savedTvs, tv, seenSavedTvIds)
             val now = System.currentTimeMillis()
             val entity = if (match != null) {
+                seenSavedTvIds.add(match.id)
                 match.copy(
                     ipAddress = tv.ipAddress,
                     port = if (match.port > 0 && match.brand == tv.brand.name && tv.source == "port_scan") match.port else tv.port,
@@ -131,13 +129,28 @@ class UniversalDiscoveryEngine(
             val finalEntity = if (entity.pairingToken.isBlank()) {
                 val vaulted = TvPairingVault.lookupToken(entity)
                 if (!vaulted.isNullOrBlank()) entity.copy(pairingToken = vaulted) else entity
-            } else entity
+            } else {
+                entity
+            }
             repository.saveTv(finalEntity)
+        }
+
+        // 4. Mark any saved TV that is powered off / did not respond during discovery as OFFLINE!
+        for (savedTv in savedTvs) {
+            if (savedTv.id !in seenSavedTvIds) {
+                val reachableCustom = savedTv.tvBrand() == TvBrand.GENERIC &&
+                    savedTv.ipAddress.isNotBlank() &&
+                    savedTv.port > 0 &&
+                    subnetScanner.isHostPortReachable(savedTv.ipAddress, savedTv.port, 350)
+                if (!reachableCustom && savedTv.isOnline) {
+                    repository.saveTv(savedTv.copy(isOnline = false))
+                }
+            }
         }
 
         DebugLogger.info(
             "UniversalDiscovery",
-            "انتهى الاكتشاف الشامل: ${mergedTvs.size} شاشة | ${mergedPcs.size} كمبيوتر"
+            "انتهى الاكتشاف الشامل: ${mergedTvs.size} شاشة متصلة | ${mergedPcs.size} كمبيوتر متصل"
         )
         UniversalDiscoverySummary(
             interfacesFound = interfaces.size,
@@ -148,22 +161,24 @@ class UniversalDiscoveryEngine(
 
     private fun findMatchingSavedTv(
         saved: List<TvDeviceEntity>,
-        cand: DiscoveredTvCandidate
+        cand: DiscoveredTvCandidate,
+        alreadyMatchedIds: Set<Long>
     ): TvDeviceEntity? {
+        val candidates = saved.filter { it.id !in alreadyMatchedIds }
         // 1. Exact persistent identity (UDN / UUID / MAC)
-        saved.firstOrNull { it.identityKey.equals(cand.identityKey, ignoreCase = true) }?.let { return it }
+        candidates.firstOrNull { it.identityKey.equals(cand.identityKey, ignoreCase = true) }?.let { return it }
         // 2. MAC address match across dynamic Hotspot IP changes
         if (cand.mac.isNotBlank()) {
-            saved.firstOrNull { it.mac.equals(cand.mac, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
+            candidates.firstOrNull { it.mac.equals(cand.mac, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
         }
         // 3. Same IP + Brand fallback
-        saved.firstOrNull { it.ipAddress == cand.ipAddress && it.brand == cand.brand.name }?.let { return it }
+        candidates.firstOrNull { it.ipAddress == cand.ipAddress && it.brand == cand.brand.name }?.let { return it }
         // 4. Same non-generic Name + Brand (preserves pairing when moving Router <-> Hotspot without ARP)
         if (!cand.name.contains(cand.ipAddress) && cand.name.isNotBlank()) {
-            saved.firstOrNull { it.name.equals(cand.name, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
+            candidates.firstOrNull { it.name.equals(cand.name, ignoreCase = true) && it.brand == cand.brand.name }?.let { return it }
         }
         // 5. Single already-paired TV of this exact brand in the hall (seamless Hotspot IP migration)
-        val pairedOfBrand = saved.filter { it.brand == cand.brand.name && it.pairingToken.isNotBlank() }
+        val pairedOfBrand = candidates.filter { it.brand == cand.brand.name && it.pairingToken.isNotBlank() }
         if (pairedOfBrand.size == 1) {
             return pairedOfBrand.first()
         }

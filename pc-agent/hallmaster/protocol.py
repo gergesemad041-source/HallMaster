@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional
 
-AGENT_VERSION = "1.1.2"
+AGENT_VERSION = "1.1.3"
 
 # Network ports
 DEFAULT_HTTP_PORT = 8765

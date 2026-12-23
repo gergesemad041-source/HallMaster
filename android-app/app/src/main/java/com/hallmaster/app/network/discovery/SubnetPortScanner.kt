@@ -24,22 +24,13 @@ data class SubnetScanResult(
     val pcs: List<DiscoveredPc>
 )
 
-/**
- * Bounded-concurrency active-host & port fingerprinting fallback across all active LAN/Hotspot subnets.
- * Checks ports:
- * - 3000/3001 (LG webOS)
- * - 8001/8002 (Samsung Tizen)
- * - 6466/6467 (Android TV Remote v2)
- * - 5555      (Android TV ADB)
- * - 36669     (VIDAA Toshiba/Hisense)
- * - 80 / 8080 (Sony Bravia /sony/system)
- * - 8765      (HallMaster PC Agent /health)
- */
 class SubnetPortScanner {
     private val httpClient = LanTlsSupport.createLanOkHttpClient(connectTimeoutSec = 1, readTimeoutSec = 2)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private val fingerprintPorts = listOf(3001, 3000, 8002, 8001, 6466, 6467, 5555, 36669, 8060, 1925, 55000, 80, 8765)
+    // NOTE: Port 55000 is intentionally excluded from blind scanning because regular devices
+    // frequently open ephemeral ports around 55000, causing false "Samsung Legacy" detections.
+    private val fingerprintPorts = listOf(3001, 3000, 8002, 8001, 6466, 6467, 5555, 36669, 8060, 1925, 80, 8765)
 
     suspend fun scan(
         interfaces: List<ActiveLanInterface>,
@@ -47,7 +38,6 @@ class SubnetPortScanner {
         alreadyKnownIps: Set<String> = emptySet()
     ): SubnetScanResult = withContext(Dispatchers.IO) {
         val candidateHosts = LinkedHashSet<String>()
-        // Prioritize ARP-known hosts & already known IPs first (instant Hotspot discovery!)
         candidateHosts.addAll(arpTable.keys)
         candidateHosts.addAll(alreadyKnownIps)
         interfaces.forEach { iface ->
@@ -85,9 +75,12 @@ class SubnetPortScanner {
         SubnetScanResult(discoveredTvs, discoveredPcs)
     }
 
+    fun isHostPortReachable(ip: String, port: Int, timeoutMs: Int = 350): Boolean {
+        return isTcpPortOpen(ip, port, timeoutMs)
+    }
+
     private fun probeHost(ip: String, macHint: String): Pair<List<DiscoveredTvCandidate>, List<DiscoveredPc>> {
         val openPorts = mutableSetOf<Int>()
-        // Fast parallel-style probe: check most common smart hall ports with tight timeout
         for (port in fingerprintPorts) {
             if (isTcpPortOpen(ip, port, timeoutMs = 220)) {
                 openPorts.add(port)
@@ -169,7 +162,7 @@ class SubnetPortScanner {
             )
         }
 
-        // 5b. Roku TV (8060)
+        // 5b. Roku TV (8060 -> verified ECP device-info XML)
         if (8060 in openPorts) {
             val rokuName = probeRokuName(ip)
             if (rokuName != null) {
@@ -187,37 +180,25 @@ class SubnetPortScanner {
             }
         }
 
-        // 5c. Philips JointSpace (1925)
+        // 5c. Philips JointSpace (1925 -> verified JointSpace /system JSON)
         if (1925 in openPorts) {
-            tvs.add(
-                DiscoveredTvCandidate(
-                    identityKey = macHint.ifBlank { "philips:$ip" },
-                    brand = TvBrand.PHILIPS_JOINTSPACE,
-                    name = "شاشة Philips ($ip)",
-                    ipAddress = ip,
-                    port = 1925,
-                    mac = macHint,
-                    source = "port_scan"
+            val philipsName = probePhilipsSystem(ip)
+            if (philipsName != null) {
+                tvs.add(
+                    DiscoveredTvCandidate(
+                        identityKey = macHint.ifBlank { "philips:$ip" },
+                        brand = TvBrand.PHILIPS_JOINTSPACE,
+                        name = philipsName,
+                        ipAddress = ip,
+                        port = 1925,
+                        mac = macHint,
+                        source = "port_scan"
+                    )
                 )
-            )
+            }
         }
 
-        // 5d. Samsung Legacy (55000 when Tizen 8001/8002 absent)
-        if (55000 in openPorts && 8001 !in openPorts && 8002 !in openPorts) {
-            tvs.add(
-                DiscoveredTvCandidate(
-                    identityKey = macHint.ifBlank { "samsung_legacy:$ip" },
-                    brand = TvBrand.SAMSUNG_TIZEN,
-                    name = "شاشة Samsung Legacy ($ip)",
-                    ipAddress = ip,
-                    port = 55000,
-                    mac = macHint,
-                    source = "port_scan"
-                )
-            )
-        }
-
-        // 6. Sony Bravia (80 -> /sony/system check)
+        // 6. Sony Bravia (80 -> verified /sony/system RPC)
         if (80 in openPorts) {
             val sonyInfo = probeSonySystem(ip, 80)
             if (sonyInfo != null) {
@@ -292,6 +273,47 @@ class SubnetPortScanner {
         }.getOrNull()
     }
 
+    private fun probeRokuName(ip: String): String? {
+        return runCatching {
+            val req = Request.Builder().url("http://$ip:8060/query/device-info").get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body?.string().orEmpty()
+                if (!body.contains("roku", ignoreCase = true) && !body.contains("device-info", ignoreCase = true)) {
+                    return@runCatching null
+                }
+                val startTag = "<friendly-device-name>"
+                val endTag = "</friendly-device-name>"
+                val extracted = if (body.contains(startTag) && body.contains(endTag)) {
+                    body.substringAfter(startTag, "").substringBefore(endTag, "").trim()
+                } else {
+                    ""
+                }
+                extracted.ifBlank { "شاشة Roku ($ip)" }
+            }
+        }.getOrNull()
+    }
+
+    private fun probePhilipsSystem(ip: String): String? {
+        val urls = listOf("http://$ip:1925/1/system", "http://$ip:1925/6/system")
+        for (url in urls) {
+            val found = runCatching {
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    val body = resp.body?.string().orEmpty()
+                    if (!body.contains("menulanguage", ignoreCase = true) && !body.contains("serialnumber", ignoreCase = true)) {
+                        return@runCatching null
+                    }
+                    val obj = JSONObject(body)
+                    obj.optString("name", "").trim().ifBlank { "شاشة Philips ($ip)" }
+                }
+            }.getOrNull()
+            if (found != null) return found
+        }
+        return null
+    }
+
     private data class SonyMeta(val name: String, val mac: String)
 
     private fun probeSonySystem(ip: String, port: Int): SonyMeta? {
@@ -304,7 +326,6 @@ class SubnetPortScanner {
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (resp.code == 403) {
-                    // 403 Forbidden from /sony/system confirms a Sony Bravia TV with non-default PSK!
                     return@runCatching SonyMeta(name = "شاشة Sony Bravia ($ip)", mac = "")
                 }
                 if (!resp.isSuccessful) return@runCatching null
@@ -316,21 +337,6 @@ class SubnetPortScanner {
                     name = info?.optString("name", "")?.ifBlank { info.optString("model", "") } ?: "",
                     mac = info?.optString("macAddr", "")?.uppercase() ?: ""
                 )
-            }
-        }.getOrNull()
-    }
-
-    private fun probeRokuName(ip: String): String? {
-        return runCatching {
-            val req = Request.Builder().url("http://$ip:8060/query/device-info").get().build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body?.string().orEmpty()
-                if (!body.contains("roku", ignoreCase = true) && !body.contains("device-info", ignoreCase = true)) {
-                    return@runCatching null
-                }
-                val m = Regex("<friendly-device-name>([^<]+)</friendly-device-name>").find(body)
-                m?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null } ?: "شاشة Roku ($ip)"
             }
         }.getOrNull()
     }
