@@ -22,7 +22,7 @@ class VidaaDriver : TvDriver {
         val saved = device.pairingToken.trim().ifBlank { TvPairingVault.lookupToken(device).orEmpty() }
         if (saved.startsWith("vidaa_")) return saved
         val seed = device.mac.ifBlank { device.identityKey.ifBlank { device.ipAddress } }
-        val hex = seed.hashCode().toUInt().toString(16).padStart(8, '0')
+        val hex = Integer.toHexString(seed.hashCode()).padStart(8, '0')
         return "vidaa_hm_$hex"
     }
 

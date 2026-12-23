@@ -23,8 +23,7 @@ object TvPairingVault {
         }
     }
 
-    private fun normalize(value: String): String =
-        value.trim().lowercase().replace(Regex("\s+"), " ")
+    private fun normalize(value: String): String = value.trim().lowercase().split(" ").filter { it.isNotBlank() }.joinToString(" ")
 
     private fun keysFor(
         brand: String,
