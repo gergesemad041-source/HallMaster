@@ -30,11 +30,13 @@ class LanServer:
         get_health: Callable[[], Dict[str, Any]],
         port: int = DEFAULT_HTTP_PORT,
         bind_host: str = "0.0.0.0",
+        register_extra_routes: Optional[Callable[[web.Application], None]] = None,
     ) -> None:
         self._handle_command = handle_command
         self._get_health = get_health
         self.port = int(port)
         self.bind_host = bind_host
+        self._register_extra_routes = register_extra_routes
         self._runner: Optional[web.AppRunner] = None
         self._site: Optional[web.TCPSite] = None
         self._ws_clients: Set[web.WebSocketResponse] = set()
@@ -44,6 +46,8 @@ class LanServer:
         app.router.add_get("/health", self._on_health)
         app.router.add_post("/api/command", self._on_http_command)
         app.router.add_get("/ws", self._on_websocket)
+        if self._register_extra_routes is not None:
+            self._register_extra_routes(app)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

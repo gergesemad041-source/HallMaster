@@ -28,6 +28,9 @@ import com.hallmaster.app.engine.RepeatConfig
 import com.hallmaster.app.engine.RepeatMode
 import com.hallmaster.app.network.ota.OtaReleaseInfo
 import com.hallmaster.app.network.pc.BondedBluetoothDevice
+import com.hallmaster.app.network.cloud.CloudPcClient
+import com.hallmaster.app.network.cloud.CloudPcRecord
+import com.hallmaster.app.network.cloud.CloudScheduleRule
 import com.hallmaster.app.network.pc.PcProtocol
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -932,6 +935,152 @@ class HallViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = "فشل التنزيل: ${err.message}"
                 )
             }
+        }
+    }
+
+    // ── Cloud Remote Control & Per-PC Mix Schedules (v1.1.0) ─────────────────────────
+    private val cloudClient = CloudPcClient()
+
+    private val _cloudDevices = MutableStateFlow<List<CloudPcRecord>>(emptyList())
+    val cloudDevices: StateFlow<List<CloudPcRecord>> = _cloudDevices.asStateFlow()
+
+    private val _cloudLoading = MutableStateFlow(false)
+    val cloudLoading: StateFlow<Boolean> = _cloudLoading.asStateFlow()
+
+    private val _cloudBusyMessage = MutableStateFlow<String?>(null)
+    val cloudBusyMessage: StateFlow<String?> = _cloudBusyMessage.asStateFlow()
+
+    private val _cloudError = MutableStateFlow<String?>(null)
+    val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
+
+    fun updateCloudConfig(firebaseUrl: String, vaultKey: String, defaultAdminPin: String) {
+        settingsStore.setCloudConfig(firebaseUrl, vaultKey, defaultAdminPin)
+        _snackbarMessage.value = "تم حفظ إعدادات السحابة"
+        refreshCloudDevices()
+    }
+
+    fun refreshCloudDevices() {
+        val cfg = settings.value
+        if (cfg.firebaseUrl.isBlank() || cfg.vaultKey.length < 24) {
+            _cloudError.value = "أدخل Vault Key (24 حرفاً على الأقل) للاتصال بالسحابة."
+            return
+        }
+        viewModelScope.launch {
+            _cloudLoading.value = true
+            _cloudError.value = null
+            val res = cloudClient.fetchDevices(cfg.firebaseUrl, cfg.vaultKey)
+            res.onSuccess { list ->
+                _cloudDevices.value = list
+            }.onFailure { err ->
+                _cloudError.value = err.message ?: "تعذر الاتصال بالسحابة"
+            }
+            _cloudLoading.value = false
+        }
+    }
+
+    private fun dispatchCloudCommand(
+        deviceId: String,
+        busyText: String,
+        payload: Map<String, Any?>
+    ) {
+        val cfg = settings.value
+        if (cfg.firebaseUrl.isBlank() || cfg.vaultKey.length < 24) {
+            _snackbarMessage.value = "يرجى ضبط إعدادات السحابة أولاً"
+            return
+        }
+        viewModelScope.launch {
+            _cloudBusyMessage.value = busyText
+            val res = cloudClient.sendCommandAndWaitAck(
+                firebaseUrl = cfg.firebaseUrl,
+                vaultKey = cfg.vaultKey,
+                deviceId = deviceId,
+                payload = payload
+            )
+            _cloudBusyMessage.value = null
+            _snackbarMessage.value = res.message
+            refreshCloudDevices()
+        }
+    }
+
+    fun upsertCloudSchedule(deviceId: String, rule: CloudScheduleRule) {
+        val pin = settings.value.defaultAdminPin
+        if (pin.length < 4) {
+            _snackbarMessage.value = "أدخل Admin PIN في إعدادات السحابة أولاً"
+            return
+        }
+        dispatchCloudCommand(
+            deviceId = deviceId,
+            busyText = "جاري حفظ الجدول على الجهاز...",
+            payload = mapOf(
+                "command" to "upsert_schedule",
+                "admin_pin" to pin,
+                "rule" to rule.toWireMap()
+            )
+        )
+    }
+
+    fun deleteCloudSchedule(deviceId: String, scheduleId: String) {
+        val pin = settings.value.defaultAdminPin
+        if (pin.length < 4) {
+            _snackbarMessage.value = "أدخل Admin PIN في إعدادات السحابة أولاً"
+            return
+        }
+        dispatchCloudCommand(
+            deviceId = deviceId,
+            busyText = "جاري حذف الجدول...",
+            payload = mapOf(
+                "command" to "delete_schedule",
+                "admin_pin" to pin,
+                "id" to scheduleId
+            )
+        )
+    }
+
+    fun stopAllCloudSchedules(deviceId: String) {
+        val pin = settings.value.defaultAdminPin
+        if (pin.length < 4) {
+            _snackbarMessage.value = "أدخل Admin PIN في إعدادات السحابة أولاً"
+            return
+        }
+        dispatchCloudCommand(
+            deviceId = deviceId,
+            busyText = "جاري إرسال أمر إيقاف كل الجداول...",
+            payload = mapOf(
+                "command" to "stop_all_schedules",
+                "admin_pin" to pin
+            )
+        )
+    }
+
+    fun sendQuickCloudCommand(deviceId: String, command: String) {
+        val cfg = settings.value
+        dispatchCloudCommand(
+            deviceId = deviceId,
+            busyText = "جاري إرسال الأمر عن بُعد...",
+            payload = mapOf(
+                "command" to command,
+                "pin" to cfg.defaultConnectionPin,
+                "admin_pin" to cfg.defaultAdminPin
+            )
+        )
+    }
+
+    fun uninstallCloudAgent(deviceId: String, adminPin: String) {
+        dispatchCloudCommand(
+            deviceId = deviceId,
+            busyText = "جاري إرسال أمر الإزالة النهائية...",
+            payload = mapOf(
+                "command" to "uninstall_agent",
+                "admin_pin" to adminPin
+            )
+        )
+    }
+
+    fun removeCloudDeviceRecord(deviceId: String) {
+        val cfg = settings.value
+        viewModelScope.launch {
+            cloudClient.deleteDeviceRecord(cfg.firebaseUrl, cfg.vaultKey, deviceId)
+            refreshCloudDevices()
         }
     }
 }

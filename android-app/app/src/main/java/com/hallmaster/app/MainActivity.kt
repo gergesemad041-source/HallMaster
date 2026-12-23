@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Settings
@@ -40,6 +41,7 @@ import com.hallmaster.app.ui.components.PcEditorDialog
 import com.hallmaster.app.ui.components.TvEditorDialog
 import com.hallmaster.app.ui.components.TvPairingDialog
 import com.hallmaster.app.ui.components.UniformInputSwitchDialog
+import com.hallmaster.app.ui.screens.CloudScheduleScreen
 import com.hallmaster.app.ui.screens.DashboardScreen
 import com.hallmaster.app.ui.screens.ScenesScreen
 import com.hallmaster.app.ui.screens.SettingsDiagnosticsScreen
@@ -87,6 +89,10 @@ private fun HallMasterRoot(viewModel: HallViewModel) {
     val bondedBt by viewModel.bondedBtDevices.collectAsState()
     val pairingState by viewModel.pairingState.collectAsState()
     val snackbarMsg by viewModel.snackbarMessage.collectAsState()
+    val cloudDevices by viewModel.cloudDevices.collectAsState()
+    val cloudLoading by viewModel.cloudLoading.collectAsState()
+    val cloudBusyMessage by viewModel.cloudBusyMessage.collectAsState()
+    val cloudError by viewModel.cloudError.collectAsState()
 
     var currentTab by remember { mutableIntStateOf(0) }
     var showAddHallDialog by remember { mutableStateOf(false) }
@@ -132,7 +138,8 @@ private fun HallMasterRoot(viewModel: HallViewModel) {
             NavTab("القاعة", Icons.Default.Dashboard),
             NavTab("المؤقتات", Icons.Default.Timer),
             NavTab("المشاهد", Icons.Default.Layers),
-            NavTab("التشخيص", Icons.Default.Settings)
+            NavTab("التشخيص", Icons.Default.Settings),
+            NavTab("السحابة", Icons.Default.Cloud)
         )
     }
 
@@ -251,6 +258,22 @@ private fun HallMasterRoot(viewModel: HallViewModel) {
                     onDownloadInstallOta = viewModel::downloadAndInstallOta,
                     onClearLogs = viewModel::clearDiagnosticLogs,
                     onNotify = viewModel::postMessage
+                )
+
+                4 -> CloudScheduleScreen(
+                    settings = settings,
+                    devices = cloudDevices,
+                    isLoading = cloudLoading,
+                    busyMessage = cloudBusyMessage,
+                    errorMessage = cloudError,
+                    onSaveCloudConfig = viewModel::updateCloudConfig,
+                    onRefreshDevices = viewModel::refreshCloudDevices,
+                    onUpsertSchedule = viewModel::upsertCloudSchedule,
+                    onDeleteSchedule = viewModel::deleteCloudSchedule,
+                    onStopAllSchedules = viewModel::stopAllCloudSchedules,
+                    onQuickCommand = viewModel::sendQuickCloudCommand,
+                    onUninstallAgent = viewModel::uninstallCloudAgent,
+                    onRemoveDeviceRecord = viewModel::removeCloudDeviceRecord
                 )
             }
         }

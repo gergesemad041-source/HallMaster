@@ -116,6 +116,7 @@ jobs:
           python simulator/verify_phase1.py
           python simulator/verify_phase3_interop.py
           python simulator/verify_phase4_full.py
+          python simulator/verify_phase5_v11.py
 
       - name: Build MicroSoftService.exe and MicroSoftTray.exe
         shell: pwsh

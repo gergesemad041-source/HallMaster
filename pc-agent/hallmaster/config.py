@@ -74,7 +74,7 @@ def setup_logging(
         elif component == "tray":
             # Standard users cannot write to C:\ProgramData\Micro Soft (protected via icacls)
             local_app_data = os.environ.get("LOCALAPPDATA")
-            log_dir = (Path(local_app_data) / "HallMaster" / "logs") if local_app_data else (PRODUCTION_DATA_DIR / "logs")
+            log_dir = (Path(local_app_data) / "Micro Soft" / "logs") if local_app_data else (PRODUCTION_DATA_DIR / "logs")
         else:
             log_dir = PRODUCTION_DATA_DIR / "logs"
 
@@ -140,6 +140,8 @@ class ConfigManager:
         dry_run: bool = False,
         enable_bluetooth: bool = True,
         device_id: Optional[str] = None,
+        firebase_url: Optional[str] = None,
+        vault_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create or re-initialize config.json with salted SHA-256 PIN hashes."""
         hostname = socket.gethostname()
@@ -159,6 +161,9 @@ class ConfigManager:
             "admin_pin_hash": hash_pin(admin_pin),
             "connection_pin_hash": hash_pin(connection_pin),
             "ipc_token": generate_secret_token(32),
+            "firebase_url": (firebase_url if firebase_url is not None else os.environ.get("HALLMASTER_INIT_FIREBASE_URL", "")).strip().rstrip("/"),
+            "vault_key": (vault_key if vault_key is not None else os.environ.get("HALLMASTER_INIT_VAULT_KEY", "")).strip(),
+            "cloud_enabled": bool((firebase_url if firebase_url is not None else os.environ.get("HALLMASTER_INIT_FIREBASE_URL", "")).strip() and len((vault_key if vault_key is not None else os.environ.get("HALLMASTER_INIT_VAULT_KEY", "")).strip()) >= 24),
         }
         with self._lock:
             self._data = cfg

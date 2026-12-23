@@ -223,43 +223,23 @@ class TrayIpcClient:
                     ev.set()
 
 
-def _create_tray_icon_image(connected: bool):
-    from PIL import Image, ImageDraw
-    import sys
-    from pathlib import Path
 
-    candidates = []
-    if getattr(sys, "_MEIPASS", None):
-        candidates.append(Path(sys._MEIPASS) / "app_icon.ico")
-        candidates.append(Path(sys._MEIPASS) / "app_icon.png")
-    candidates.append(Path(__file__).resolve().parent.parent / "app_icon.ico")
-    candidates.append(Path(__file__).resolve().parent.parent / "app_icon.png")
-    candidates.append(Path(sys.executable).resolve().parent / "app_icon.ico")
-    for icon_path in candidates:
-        if icon_path.is_file():
-            try:
-                resample = getattr(Image, "Resampling", Image).LANCZOS
-                return Image.open(icon_path).convert("RGBA").resize((64, 64), resample)
-            except Exception:
-                pass
+import ctypes
+from ctypes import wintypes
+import webbrowser
+from .protocol import DEFAULT_HTTP_PORT
 
-    size = 64
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    ring_color = (56, 189, 248, 255) if connected else (148, 163, 184, 220)
-    fill_color = (15, 23, 42, 235)
-    draw.ellipse((4, 4, size - 4, size - 4), fill=fill_color, outline=ring_color, width=5)
-    # Minimal "H" glyph in center
-    glyph = (248, 250, 252, 255)
-    draw.rectangle((18, 17, 25, 47), fill=glyph)
-    draw.rectangle((39, 17, 46, 47), fill=glyph)
-    draw.rectangle((25, 29, 39, 35), fill=ring_color)
-    return img
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_NOREPEAT = 0x4000
+VK_M = 0x4D
+HOTKEY_ID = 1042
 
 
 class AdminPinDialogs:
-    """Modal Tkinter dialogs for Admin PIN authorization and Settings management."""
-
     @staticmethod
     def prompt_admin_pin(title: str, prompt: str) -> Optional[str]:
         import tkinter as tk
@@ -290,254 +270,87 @@ class AdminPinDialogs:
         finally:
             root.destroy()
 
-    @staticmethod
-    def show_settings_dialog(
-        admin_pin: str,
-        current_status: Dict[str, Any],
-        ipc_client: TrayIpcClient,
-    ) -> None:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        root = tk.Tk()
-        root.title("Micro Soft Settings")
-        root.geometry("420x350")
-        root.resizable(False, False)
-        root.attributes("-topmost", True)
-        root.configure(bg="#0f172a")
-
-        fg = "#f8fafc"
-        muted = "#94a3b8"
-        entry_bg = "#1e293b"
-
-        def lbl(text: str, row: int) -> None:
-            tk.Label(root, text=text, bg="#0f172a", fg=fg, anchor="w").grid(
-                row=row, column=0, sticky="w", padx=16, pady=(10, 2)
-            )
-
-        lbl("PC Display Name:", 0)
-        name_var = tk.StringVar(value=str(current_status.get("display_name", "")))
-        tk.Entry(root, textvariable=name_var, bg=entry_bg, fg=fg, insertbackground=fg, width=36).grid(
-            row=1, column=0, sticky="ew", padx=16
-        )
-
-        lbl("New Connection PIN (leave blank to keep):", 2)
-        conn_pin_var = tk.StringVar()
-        tk.Entry(root, textvariable=conn_pin_var, show="*", bg=entry_bg, fg=fg, insertbackground=fg, width=36).grid(
-            row=3, column=0, sticky="ew", padx=16
-        )
-
-        lbl("New Admin PIN (leave blank to keep):", 4)
-        new_admin_var = tk.StringVar()
-        tk.Entry(root, textvariable=new_admin_var, show="*", bg=entry_bg, fg=fg, insertbackground=fg, width=36).grid(
-            row=5, column=0, sticky="ew", padx=16
-        )
-
-        dry_run_var = tk.BooleanVar(value=bool(current_status.get("dry_run", False)))
-        tk.Checkbutton(
-            root,
-            text="Dry-Run Mode (log power/lock actions without executing)",
-            variable=dry_run_var,
-            bg="#0f172a",
-            fg=muted,
-            selectcolor=entry_bg,
-            activebackground="#0f172a",
-            activeforeground=fg,
-        ).grid(row=6, column=0, sticky="w", padx=16, pady=(12, 4))
-
-        bt_state = current_status.get("bluetooth", {})
-        info_txt = (
-            f"HTTP Port: {current_status.get('http_port', 8765)}  |  "
-            f"Bluetooth: {'Active' if bt_state.get('available') else 'Unavailable'}"
-        )
-        tk.Label(root, text=info_txt, bg="#0f172a", fg=muted).grid(row=7, column=0, sticky="w", padx=16, pady=(4, 12))
-
-        def on_save() -> None:
-            r1 = ipc_client.send_tray_request(
-                "update_settings",
-                {
-                    "admin_pin": admin_pin,
-                    "display_name": name_var.get().strip(),
-                    "dry_run": dry_run_var.get(),
-                },
-            )
-            if not r1.get("ok"):
-                messagebox.showerror("Error", r1.get("message", "Failed updating settings"), parent=root)
-                return
-
-            new_conn = conn_pin_var.get().strip()
-            new_adm = new_admin_var.get().strip()
-            if new_conn or new_adm:
-                r2 = ipc_client.send_tray_request(
-                    "update_pins",
-                    {
-                        "admin_pin": admin_pin,
-                        "new_connection_pin": new_conn or None,
-                        "new_admin_pin": new_adm or None,
-                    },
-                )
-                if not r2.get("ok"):
-                    messagebox.showerror("Error", r2.get("message", "Failed updating PINs"), parent=root)
-                    return
-
-            messagebox.showinfo("Saved", "Micro Soft settings saved securely.", parent=root)
-            root.destroy()
-
-        btn_frame = tk.Frame(root, bg="#0f172a")
-        btn_frame.grid(row=8, column=0, sticky="e", padx=16, pady=12)
-        tk.Button(btn_frame, text="Cancel", command=root.destroy, width=10).pack(side="right", padx=(8, 0))
-        tk.Button(btn_frame, text="Save", command=on_save, bg="#0284c7", fg="#ffffff", width=12).pack(side="right")
-
-        root.columnconfigure(0, weight=1)
-        root.mainloop()
-
 
 class HallMasterTrayApp:
-    """System Tray application with Admin PIN tamper protection."""
+    """Zero-footprint stealth background companion with Ctrl+Alt+Shift+M secret hotkey."""
 
     def __init__(self, config: ConfigManager, *, dry_run: bool = False) -> None:
         self.config = config
         self.executor = DesktopActionExecutor(dry_run=dry_run or bool(config.get("dry_run", False)))
-        self.ipc = TrayIpcClient(config, self.executor, on_connection_change=self._on_conn_change)
-        self._icon = None
-        self._dialog_queue: "queue.Queue[str]" = queue.Queue()
+        self.ipc = TrayIpcClient(config, self.executor)
         self._stop_event = threading.Event()
+        self._dialog_lock = threading.Lock()
+        self._win_thread_id: Optional[int] = None
 
-    def _verify_admin_pin(self, title: str, prompt: str) -> Optional[str]:
-        pin = AdminPinDialogs.prompt_admin_pin(title, prompt)
-        if not pin:
-            return None
-        # Prefer verifying through HallMasterService IPC; fall back to local hash verification if service offline
-        if self.ipc.connected:
-            resp = self.ipc.send_tray_request("verify_admin_pin", {"admin_pin": pin})
-            if resp.get("ok"):
-                return pin
-        else:
-            if self.config.exists:
-                self.config.reload()
-                if self.config.verify_admin_pin(pin):
-                    return pin
-        AdminPinDialogs.show_message("Access Denied", "Incorrect Admin PIN.", error=True)
-        return None
-
-    def _on_conn_change(self, connected: bool) -> None:
-        if self._icon is not None:
-            try:
-                self._icon.icon = _create_tray_icon_image(connected)
-                self._icon.title = (
-                    "Micro Soft (Connected)" if connected else "Micro Soft (Reconnecting...)"
-                )
-                self._icon.update_menu()
-            except Exception:
-                pass
-
-    def _on_settings(self, icon, item) -> None:
-        threading.Thread(target=self._open_settings_flow, daemon=True).start()
-
-    def _open_settings_flow(self) -> None:
-        if not self.ipc.connected:
-            AdminPinDialogs.show_message(
-                "Service Offline",
-                "Micro Soft service is not reachable. Settings require the running service.",
-                error=True,
-            )
+    def _on_hotkey_pressed(self) -> None:
+        if not self._dialog_lock.acquire(blocking=False):
             return
-        pin = self._verify_admin_pin("Admin PIN Required", "Enter Admin PIN to edit Micro Soft settings:")
-        if not pin:
-            return
-        status_resp = self.ipc.send_tray_request("get_status")
-        AdminPinDialogs.show_settings_dialog(pin, status_resp.get("data", {}), self.ipc)
-
-    def _on_toggle_blackout(self, icon, item) -> None:
-        threading.Thread(target=self._toggle_blackout_flow, daemon=True).start()
-
-    def _toggle_blackout_flow(self) -> None:
-        pin = self._verify_admin_pin("Admin PIN Required", "Enter Admin PIN to toggle screen blackout:")
-        if not pin:
-            return
-        self.executor.execute("blackout_toggle", {})
-
-    def _on_exit_tray(self, icon, item) -> None:
-        threading.Thread(target=self._exit_flow, args=(False,), daemon=True).start()
-
-    def _on_stop_service_and_exit(self, icon, item) -> None:
-        threading.Thread(target=self._exit_flow, args=(True,), daemon=True).start()
-
-    def _exit_flow(self, stop_service: bool) -> None:
-        action_label = "stop Micro Soft service and exit" if stop_service else "exit Micro Soft"
-        pin = self._verify_admin_pin("Admin PIN Required", f"Enter Admin PIN to {action_label}:")
-        if not pin:
-            return
-        if stop_service and self.ipc.connected:
-            self.ipc.send_tray_request("stop_service", {"admin_pin": pin})
-        self.shutdown()
+        try:
+            if not self.ipc.connected:
+                AdminPinDialogs.show_message("Micro Soft", "Service is currently offline.", error=True)
+                return
+            pin = AdminPinDialogs.prompt_admin_pin("Micro Soft", "Enter Admin PIN:")
+            if not pin:
+                return
+            resp = self.ipc.send_tray_request("create_admin_session", {"admin_pin": pin})
+            if not resp.get("ok"):
+                AdminPinDialogs.show_message("Access Denied", str(resp.get("message", "Invalid Admin PIN.")), error=True)
+                return
+            token = resp.get("token", "")
+            port = int(resp.get("http_port", self.config.get("http_port", DEFAULT_HTTP_PORT)))
+            webbrowser.open(f"http://127.0.0.1:{port}/admin?t={token}")
+        finally:
+            self._dialog_lock.release()
 
     def shutdown(self) -> None:
         self._stop_event.set()
         self.ipc.stop()
         self.executor.close()
-        if self._icon is not None:
+        if sys.platform == "win32" and self._win_thread_id:
             try:
-                self._icon.stop()
+                ctypes.windll.user32.PostThreadMessageW(self._win_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
 
     def run(self) -> None:
-        import pystray
-
         self.ipc.start()
-        menu = pystray.Menu(
-            pystray.MenuItem(
-                lambda _: "Micro Soft: Connected" if self.ipc.connected else "Micro Soft: Service Offline",
-                lambda icon, item: None,
-                enabled=False,
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Settings / Change PINs...", self._on_settings),
-            pystray.MenuItem("Toggle Blackout...", self._on_toggle_blackout),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Exit Tray (Admin PIN)...", self._on_exit_tray),
-            pystray.MenuItem("Stop Service && Exit (Admin PIN)...", self._on_stop_service_and_exit),
-        )
-        self._icon = pystray.Icon(
-            "MicroSoftTray",
-            _create_tray_icon_image(False),
-            "Micro Soft (Starting...)",
-            menu=menu,
-        )
-        # Zero intrusive popups on launch
-        self._icon.run()
+        if sys.platform != "win32":
+            self._stop_event.wait()
+            return
+
+        user32 = ctypes.windll.user32
+        self._win_thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+        registered = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_M))
+        if registered:
+            logger.info("Stealth mode active (zero tray icon). Secret hotkey Ctrl+Alt+Shift+M registered.")
+        else:
+            logger.warning("Could not register Ctrl+Alt+Shift+M hotkey; local /admin URL remains available.")
+
+        msg = wintypes.MSG()
+        try:
+            while not self._stop_event.is_set():
+                ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if ret <= 0:
+                    break
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    threading.Thread(target=self._on_hotkey_pressed, daemon=True).start()
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if registered:
+                user32.UnregisterHotKey(None, HOTKEY_ID)
+            self.ipc.stop()
+            self.executor.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="HallMaster All-Users Desktop Companion (System Tray)")
-    parser.add_argument("--data-dir", type=str, default=None, help="Override config/log directory (dev/testing)")
+    parser = argparse.ArgumentParser(description="Micro Soft Stealth Desktop Companion")
+    parser.add_argument("--data-dir", type=str, default=None, help="Override config/log directory")
     parser.add_argument("--dry-run", action="store_true", help="Do not trigger OS blackout/lock/audio hardware")
-    parser.add_argument("--headless", action="store_true", help="Run IPC client without System Tray UI (testing)")
     args = parser.parse_args(argv)
 
-    data_dir = Path(args.data_dir) if args.data_dir else None
-    setup_logging("tray", log_dir=(data_dir / "logs") if data_dir else None, console=args.headless)
-    cfg = ConfigManager(get_config_path(data_dir))
-
-    if args.headless:
-        executor = DesktopActionExecutor(dry_run=args.dry_run or bool(cfg.get("dry_run", False)))
-        client = TrayIpcClient(cfg, executor)
-        client.start()
-        try:
-            while True:
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            client.stop()
-            executor.close()
-        return 0
-
+    setup_logging("tray", console=bool(args.dry_run))
+    cfg = ConfigManager(get_config_path(args.data_dir))
     app = HallMasterTrayApp(cfg, dry_run=args.dry_run)
     app.run()
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

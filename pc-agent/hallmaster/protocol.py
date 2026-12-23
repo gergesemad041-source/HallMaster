@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
 
 # Network ports
 DEFAULT_HTTP_PORT = 8765
@@ -36,6 +36,22 @@ COMMAND_SLIDE_PREV = "slide_prev"
 COMMAND_BLACKOUT_TOGGLE = "blackout_toggle"
 COMMAND_STATUS = "status"
 
+COMMAND_GET_SCHEDULES = "get_schedules"
+COMMAND_UPSERT_SCHEDULE = "upsert_schedule"
+COMMAND_DELETE_SCHEDULE = "delete_schedule"
+COMMAND_SET_SCHEDULES = "set_schedules"
+COMMAND_STOP_ALL_SCHEDULES = "stop_all_schedules"
+COMMAND_UNINSTALL_AGENT = "uninstall_agent"
+
+ADMIN_PROTECTED_COMMANDS = frozenset({
+    COMMAND_UPSERT_SCHEDULE,
+    COMMAND_DELETE_SCHEDULE,
+    COMMAND_SET_SCHEDULES,
+    COMMAND_STOP_ALL_SCHEDULES,
+    COMMAND_UNINSTALL_AGENT,
+})
+
+
 ALL_COMMANDS = frozenset({
     COMMAND_SHUTDOWN,
     COMMAND_RESTART,
@@ -51,6 +67,12 @@ ALL_COMMANDS = frozenset({
     COMMAND_SLIDE_PREV,
     COMMAND_BLACKOUT_TOGGLE,
     COMMAND_STATUS,
+    COMMAND_GET_SCHEDULES,
+    COMMAND_UPSERT_SCHEDULE,
+    COMMAND_DELETE_SCHEDULE,
+    COMMAND_SET_SCHEDULES,
+    COMMAND_STOP_ALL_SCHEDULES,
+    COMMAND_UNINSTALL_AGENT,
 })
 
 # Commands delegated from HallMasterService (LocalSystem) to HallMasterTray (active user session)
