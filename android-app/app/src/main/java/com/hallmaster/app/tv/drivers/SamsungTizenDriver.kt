@@ -177,7 +177,7 @@ class SamsungTizenDriver : TvDriver {
                                     cont.resume(
                                         TvCommandResult(
                                             ok = false,
-                                            message = "رفضت شاشة Samsung الاتصال — اضغط "اقتران" ووافق على الشاشة مرة واحدة"
+                                            message = "رفضت شاشة Samsung الاتصال — اضغط (اقتران) ووافق على الشاشة مرة واحدة"
                                         )
                                     )
                                 }
