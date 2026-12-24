@@ -598,6 +598,7 @@ private fun PcDeviceCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvDeviceCard(
     tv: TvDeviceEntity,
