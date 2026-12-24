@@ -1053,15 +1053,28 @@ class HallViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendQuickCloudCommand(deviceId: String, command: String) {
+        val _hmResolvedCmd = when (command) {
+            "blackout_on", "blackout_off" -> "blackout_toggle"
+            else -> command
+        }
+        val _hmExtraParams: Map<String, Any?> = when (command) {
+            "blackout_on" -> mapOf("enabled" to true)
+            "blackout_off" -> mapOf("enabled" to false)
+            else -> emptyMap()
+        }
         val cfg = settings.value
         dispatchCloudCommand(
             deviceId = deviceId,
             busyText = "جاري إرسال الأمر عن بُعد...",
-            payload = mapOf(
-                "command" to command,
+            payload = run {
+            val _hmMap = mutableMapOf<String, Any?>(
+                "command" to _hmResolvedCmd,
                 "pin" to cfg.defaultConnectionPin,
                 "admin_pin" to cfg.defaultAdminPin
             )
+            if (_hmExtraParams.isNotEmpty()) _hmMap["params"] = _hmExtraParams
+            _hmMap
+        }
         )
     }
 

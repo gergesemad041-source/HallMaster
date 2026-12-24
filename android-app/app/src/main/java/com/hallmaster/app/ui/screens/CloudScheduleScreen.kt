@@ -78,6 +78,8 @@ import com.hallmaster.app.network.cloud.CloudPcRecord
 import com.hallmaster.app.network.cloud.CloudScheduleRule
 import com.hallmaster.app.ui.theme.HallColors
 import java.time.LocalDate
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 
 private val ACTION_LABELS = mapOf(
     "shutdown" to "إطفاء كامل",
@@ -283,7 +285,11 @@ fun CloudScheduleScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                QuickRemoteBtn("تعتيم", Icons.Default.VisibilityOff) { onQuickCommand(selectedDevice.deviceId, "blackout_toggle") }
+                                QuickRemoteBtn("تعتيم", Icons.Default.VisibilityOff) { onQuickCommand(selectedDevice.deviceId, "blackout_on") }
+                                QuickRemoteBtn("فك التعتيم", Icons.Default.Visibility) { onQuickCommand(selectedDevice.deviceId, "blackout_off") }
+                                QuickRemoteBtn("السابق", Icons.Default.SkipPrevious) { onQuickCommand(selectedDevice.deviceId, "slide_prev") }
+                                QuickRemoteBtn("تشغيل/إيقاف", Icons.Default.PlayArrow) { onQuickCommand(selectedDevice.deviceId, "media_play_pause") }
+                                QuickRemoteBtn("التالي", Icons.Default.SkipNext) { onQuickCommand(selectedDevice.deviceId, "slide_next") }
                                 QuickRemoteBtn("كتم", Icons.Default.VolumeOff) { onQuickCommand(selectedDevice.deviceId, "volume_mute") }
                                 QuickRemoteBtn("قفل", Icons.Default.Lock) { onQuickCommand(selectedDevice.deviceId, "lock") }
                                 QuickRemoteBtn("إعادة تشغيل", Icons.Default.RestartAlt) { onQuickCommand(selectedDevice.deviceId, "restart") }

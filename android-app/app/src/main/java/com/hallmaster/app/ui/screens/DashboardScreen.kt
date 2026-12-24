@@ -192,7 +192,10 @@ fun DashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickActionButton("تعتيم الشاشة", Icons.Default.VisibilityOff, HallColors.Secondary) {
-                            onBatchPcCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "تعتيم الشاشة", emptyMap())
+                            onBatchPcCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "تعتيم الشاشة", mapOf("enabled" to true))
+                        }
+                        QuickActionButton("فك التعتيم", Icons.Default.Visibility, HallColors.PrimaryDark) {
+                            onBatchPcCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "فك التعتيم", mapOf("enabled" to false))
                         }
                         QuickActionButton("الشريحة التالية", Icons.Default.SkipNext, HallColors.PrimaryDark) {
                             onBatchPcCommand(PcProtocol.CMD_SLIDE_NEXT, "الشريحة التالية", emptyMap())
@@ -527,27 +530,42 @@ private fun PcDeviceCard(
             // Presentation & Media Controls Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalButton(
-                    onClick = { onCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "تعتيم الشاشة", emptyMap()) }
+                    onClick = { onCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "تعتيم الشاشة", mapOf("enabled" to true)) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     Icon(Icons.Default.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (pc.blackoutActive) "إلغاء التعتيم" else "تعتيم")
+                    Text("تعتيم", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
+                OutlinedButton(
+                    onClick = { onCommand(PcProtocol.CMD_BLACKOUT_TOGGLE, "فك التعتيم", mapOf("enabled" to false)) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("فك التعتيم", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_PREV, "السابق", emptyMap()) }) {
-                        Icon(Icons.Default.SkipPrevious, contentDescription = "السابق")
-                    }
-                    FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_MEDIA_PLAY_PAUSE, "تشغيل/إيقاف", emptyMap()) }) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل/إيقاف")
-                    }
-                    FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_NEXT, "التالي", emptyMap()) }) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "التالي")
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_PREV, "السابق", emptyMap()) }) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "السابق")
+                }
+                FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_MEDIA_PLAY_PAUSE, "تشغيل/إيقاف", emptyMap()) }) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل/إيقاف")
+                }
+                FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_NEXT, "التالي", emptyMap()) }) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "التالي")
                 }
             }
 
