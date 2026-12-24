@@ -80,6 +80,7 @@ import com.hallmaster.app.ui.theme.HallColors
 import java.time.LocalDate
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Visibility
 
 private val ACTION_LABELS = mapOf(
     "shutdown" to "إطفاء كامل",

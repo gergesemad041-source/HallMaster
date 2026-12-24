@@ -84,6 +84,7 @@ import com.hallmaster.app.ui.components.DeliveryStatusBadge
 import com.hallmaster.app.ui.components.LiveStatusHeader
 import com.hallmaster.app.ui.components.RepeatModePanel
 import com.hallmaster.app.ui.theme.HallColors
+import androidx.compose.material.icons.filled.Visibility
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
