@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hallmaster.app.data.db.HallProfileEntity
 import com.hallmaster.app.data.db.PcDeviceEntity
@@ -385,6 +386,7 @@ private fun QuickActionButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PcDeviceCard(
     pc: PcDeviceEntity,
@@ -405,6 +407,7 @@ private fun PcDeviceCard(
         border = BorderStroke(1.dp, if (selected) HallColors.Primary else HallColors.Border)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Row 1: Checkbox + Online status + PC Name + Delivery Badge + Edit/Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -417,31 +420,56 @@ private fun PcDeviceCard(
                         .background(if (pc.isOnline) HallColors.Success else HallColors.TextMuted)
                 )
                 Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(pc.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (pc.ipAddress.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(13.dp), tint = HallColors.Primary)
-                                Spacer(Modifier.width(3.dp))
-                                Text("${pc.ipAddress}:${pc.httpPort}", style = MaterialTheme.typography.bodySmall, color = HallColors.TextMuted)
-                            }
-                        }
-                        if (pc.bluetoothAddress.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(13.dp), tint = HallColors.Secondary)
-                                Spacer(Modifier.width(3.dp))
-                                Text(pc.bluetoothName.ifBlank { pc.bluetoothAddress }, style = MaterialTheme.typography.bodySmall, color = HallColors.TextMuted)
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = pc.name,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 DeliveryStatusBadge(badge)
-                IconButton(onClick = onEdit) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = HallColors.TextMuted, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "حذف", tint = HallColors.Danger, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Row 2: IP & Bluetooth cleanly separated (no squeezing or tall wrapping)
+            if (pc.ipAddress.isNotBlank() || pc.bluetoothAddress.isNotBlank()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (pc.ipAddress.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(14.dp), tint = HallColors.Primary)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "${pc.ipAddress}:${pc.httpPort}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HallColors.TextMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (pc.bluetoothAddress.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(14.dp), tint = HallColors.Secondary)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = pc.bluetoothName.ifBlank { pc.bluetoothAddress },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HallColors.TextMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
@@ -495,7 +523,7 @@ private fun PcDeviceCard(
                 Text("${sliderVol.toInt()}%", style = MaterialTheme.typography.labelMedium, color = HallColors.TextMuted)
             }
 
-            // Individual Quick Row
+            // Presentation & Media Controls Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -509,7 +537,7 @@ private fun PcDeviceCard(
                     Text(if (pc.blackoutActive) "إلغاء التعتيم" else "تعتيم")
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_PREV, "السابق", emptyMap()) }) {
                         Icon(Icons.Default.SkipPrevious, contentDescription = "السابق")
                     }
@@ -519,21 +547,57 @@ private fun PcDeviceCard(
                     FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_SLIDE_NEXT, "التالي", emptyMap()) }) {
                         Icon(Icons.Default.SkipNext, contentDescription = "التالي")
                     }
-                    FilledTonalIconButton(onClick = { onCommand(PcProtocol.CMD_LOCK, "قفل", emptyMap()) }) {
-                        Icon(Icons.Default.Lock, contentDescription = "قفل")
-                    }
-                    FilledTonalIconButton(
-                        onClick = { onCommand(PcProtocol.CMD_SHUTDOWN, "إغلاق", mapOf("delay_seconds" to 0)) }
-                    ) {
-                        Icon(Icons.Default.PowerSettingsNew, contentDescription = "إغلاق", tint = HallColors.Danger)
-                    }
+                }
+            }
+
+            // Power & Lock Row (Lock + Restart + Shutdown, full-width and easy to tap)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { onCommand(PcProtocol.CMD_LOCK, "قفل ${pc.name}", emptyMap()) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("قفل", maxLines = 1)
+                }
+
+                Button(
+                    onClick = { onCommand(PcProtocol.CMD_RESTART, "إعادة تشغيل ${pc.name}", mapOf("delay_seconds" to 0)) },
+                    modifier = Modifier.weight(1.25f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HallColors.Warning,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("إعادة تشغيل", maxLines = 1)
+                }
+
+                Button(
+                    onClick = { onCommand(PcProtocol.CMD_SHUTDOWN, "إغلاق ${pc.name}", mapOf("delay_seconds" to 0)) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HallColors.Danger,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("إطفاء", maxLines = 1)
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvDeviceCard(
     tv: TvDeviceEntity,

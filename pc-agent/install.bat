@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 :: ============================================================================
-:: Micro Soft v1.1.3 - Stealth Production Installer
+:: Micro Soft v1.1.4 - Universal 64-bit & 32-bit Stealth Production Installer
 :: ============================================================================
 
 net session >nul 2>&1
@@ -12,20 +12,28 @@ if %errorlevel% neq 0 (
     exit /b %errorlevel%
 )
 
-set "SRC_DIR=%~dp0"
-set "INSTALL_DIR=C:\Program Files\Micro Soft"
-set "DATA_DIR=C:\ProgramData\Micro Soft"
-set "LOG_DIR=%DATA_DIR%\logs"
-set "DEFAULT_FB_URL=https://ms-remote-sync-default-rtdb.europe-west1.firebasedatabase.app"
+set "BASE_DIR=%~dp0"
+set "ARCH=x86"
+if /I "%PROCESSOR_ARCHITECTURE%"=="AMD64" set "ARCH=x64"
+if /I "%PROCESSOR_ARCHITEW6432%"=="AMD64" set "ARCH=x64"
+if /I "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH=x64"
 
-if not exist "%SRC_DIR%MicroSoftService.exe" (
-    if exist "%SRC_DIR%dist\MicroSoftService.exe" (
-        set "SRC_DIR=%SRC_DIR%dist\"
-    ) else (
-        echo [ERROR] MicroSoftService.exe not found next to install.bat or in dist\.
-        pause
-        exit /b 1
-    )
+set "SRC_DIR="
+if exist "%BASE_DIR%%ARCH%\MicroSoftService.exe" (
+    set "SRC_DIR=%BASE_DIR%%ARCH%\"
+) else if exist "%BASE_DIR%MicroSoftService.exe" (
+    set "SRC_DIR=%BASE_DIR%"
+) else if exist "%BASE_DIR%dist\%ARCH%\MicroSoftService.exe" (
+    set "SRC_DIR=%BASE_DIR%dist\%ARCH%\"
+) else if exist "%BASE_DIR%dist\MicroSoftService.exe" (
+    set "SRC_DIR=%BASE_DIR%dist\"
+) else if exist "%BASE_DIR%x86\MicroSoftService.exe" (
+    set "SRC_DIR=%BASE_DIR%x86\"
+    set "ARCH=x86"
+) else (
+    echo [ERROR] MicroSoftService.exe not found for %ARCH% next to install.bat.
+    pause
+    exit /b 1
 )
 
 if not exist "%SRC_DIR%MicroSoftTray.exe" (
@@ -34,8 +42,13 @@ if not exist "%SRC_DIR%MicroSoftTray.exe" (
     exit /b 1
 )
 
+set "INSTALL_DIR=C:\Program Files\Micro Soft"
+set "DATA_DIR=C:\ProgramData\Micro Soft"
+set "LOG_DIR=%DATA_DIR%\logs"
+set "DEFAULT_FB_URL=https://ms-remote-sync-default-rtdb.europe-west1.firebasedatabase.app"
+
 echo ==============================================================
-echo   Micro Soft v1.1.3 - Stealth Installation
+echo   Micro Soft v1.1.4 - Stealth Installation (%ARCH%)
 echo ==============================================================
 echo.
 
@@ -47,8 +60,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  Add-MpPreference -ExclusionProcess 'MicroSoftService.exe','MicroSoftTray.exe' -ErrorAction Stop;" ^
   "  Write-Host '  [OK] Windows Defender exclusions added.' -ForegroundColor Green;" ^
   "} catch {" ^
-  "  Write-Host '  [WARNING] Could not auto-add Defender exclusions (Tamper Protection may be ON).' -ForegroundColor Yellow;" ^
-  "  Write-Host '  Add C:\Program Files\Micro Soft manually in Windows Security -> Exclusions.' -ForegroundColor Yellow;" ^
+  "  Write-Host '  [WARNING] Could not auto-add Defender exclusions (Tamper Protection or 3rd-party AV).' -ForegroundColor Yellow;" ^
+  "  Write-Host '  Add C:\Program Files\Micro Soft manually in your AV Exclusions.' -ForegroundColor Yellow;" ^
   "}"
 
 echo [2/8] Stopping any previous instances...
@@ -59,7 +72,7 @@ sc stop HallMasterService >nul 2>&1
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "HallMasterTray" /f >nul 2>&1
 timeout /t 2 /nobreak >nul
 
-echo [3/8] Installing binaries to "%INSTALL_DIR%" ^(zero uninstall/desktop traces^)...
+echo [3/8] Installing %ARCH% binaries to "%INSTALL_DIR%" ^(zero uninstall/desktop traces^)...
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
@@ -92,7 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  if ($pc1 -ne $pc2) { Write-Host 'Connection PINs do not match. Try again.' -ForegroundColor Red; continue }" ^
   "  break" ^
   "} while ($true);" ^
-  "$vkFile = Join-Path '%SRC_DIR%' 'vault_key.txt';" ^
+  "$vkFile = Join-Path '%BASE_DIR%' 'vault_key.txt';" ^
   "if (Test-Path $vkFile) {" ^
   "  $vk = (Get-Content $vkFile -Raw).Trim();" ^
   "  Write-Host '  [OK] Loaded Cloud Vault Key automatically from vault_key.txt' -ForegroundColor Green;" ^
@@ -116,10 +129,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "exit $code"
 if %errorlevel% neq 0 goto :fail
 
-echo [5/8] Applying tamper-protection ACLs via icacls...
-icacls "%INSTALL_DIR%" /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)RX" >nul || goto :fail
-icacls "%DATA_DIR%" /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)R" >nul || goto :fail
-icacls "%LOG_DIR%" /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "Users:(OI)(CI)R" >nul || goto :fail
+echo [5/8] Applying tamper-protection ACLs via icacls ^(universal SIDs^)...
+icacls "%INSTALL_DIR%" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" >nul || goto :fail
+icacls "%DATA_DIR%" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)R" >nul || goto :fail
+icacls "%LOG_DIR%" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)R" >nul || goto :fail
 
 echo [6/8] Configuring Windows Firewall rules...
 netsh advfirewall firewall delete rule name="HallMaster PC Agent (TCP 8765)" >nul 2>&1
@@ -147,7 +160,7 @@ start "" "%INSTALL_DIR%\MicroSoftTray.exe"
 
 echo.
 echo ==============================================================
-echo   Micro Soft v1.1.3 installed in STEALTH mode!
+echo   Micro Soft v1.1.4 (%ARCH%) installed in STEALTH mode!
 echo   - Zero tray icon, zero desktop/Control Panel entries
 echo   - Secret Hotkey : Ctrl + Alt + Shift + M (Admin PIN)
 echo   - Local Admin   : http://127.0.0.1:8765/admin (Admin PIN)

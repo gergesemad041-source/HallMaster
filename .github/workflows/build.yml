@@ -90,7 +90,7 @@ jobs:
           if-no-files-found: error
 
   build-windows-agent:
-    name: Test & Build Windows PC Agent EXEs
+    name: Test & Build Windows PC Agent EXEs (x64 + x86)
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
@@ -99,37 +99,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.11 (x64)
+        id: py64
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          architecture: 'x64'
 
-      - name: Install PC Agent & Simulator dependencies
+      - name: Install PC Agent & Simulator dependencies (x64)
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          pip install -r pc-agent/requirements.txt -r simulator/requirements.txt
+          & "${{ steps.py64.outputs.python-path }}" -m pip install --upgrade pip
+          & "${{ steps.py64.outputs.python-path }}" -m pip install -r pc-agent/requirements.txt -r simulator/requirements.txt
 
       - name: Run Full Simulator & PC Agent Verification Suites
         shell: pwsh
         run: |
-          python simulator/verify_phase1.py
-          python simulator/verify_phase3_interop.py
-          python simulator/verify_phase4_full.py
-          python simulator/verify_phase5_v11.py
+          & "${{ steps.py64.outputs.python-path }}" simulator/verify_phase1.py
+          & "${{ steps.py64.outputs.python-path }}" simulator/verify_phase3_interop.py
+          & "${{ steps.py64.outputs.python-path }}" simulator/verify_phase4_full.py
+          & "${{ steps.py64.outputs.python-path }}" simulator/verify_phase5_v11.py
 
-      - name: Build MicroSoftService.exe and MicroSoftTray.exe
+      - name: Build x64 EXEs (MicroSoftService.exe + MicroSoftTray.exe)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path pc-agent/dist | Out-Null
+          New-Item -ItemType Directory -Force -Path pc-agent/dist/x64 | Out-Null
           $IconPath = (Resolve-Path "pc-agent/app_icon.ico").Path
+          $Py = "${{ steps.py64.outputs.python-path }}"
 
-          python -m PyInstaller `
+          & $Py -m PyInstaller `
             --noconfirm --clean --onefile --console `
             --name MicroSoftService --icon "$IconPath" `
-            --distpath pc-agent/dist `
-            --workpath build/service `
-            --specpath build/spec `
+            --distpath pc-agent/dist/x64 `
+            --workpath build/service-x64 `
+            --specpath build/spec-x64 `
             --hidden-import win32timezone `
             --hidden-import win32serviceutil `
             --hidden-import win32service `
@@ -138,12 +141,58 @@ jobs:
             --hidden-import aiohttp `
             pc-agent/service_entry.py
 
-          python -m PyInstaller `
+          & $Py -m PyInstaller `
             --noconfirm --clean --onefile --noconsole `
             --name MicroSoftTray --icon "$IconPath" --add-data "${IconPath};." `
-            --distpath pc-agent/dist `
-            --workpath build/tray `
-            --specpath build/spec `
+            --distpath pc-agent/dist/x64 `
+            --workpath build/tray-x64 `
+            --specpath build/spec-x64 `
+            --hidden-import pystray._win32 `
+            --hidden-import PIL._tkinter_finder `
+            --hidden-import pycaw.pycaw `
+            --hidden-import comtypes `
+            pc-agent/tray_entry.py
+
+      - name: Set up Python 3.11 (x86 / 32-bit)
+        id: py32
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x86'
+
+      - name: Install PC Agent dependencies (x86 / 32-bit)
+        shell: pwsh
+        run: |
+          & "${{ steps.py32.outputs.python-path }}" -m pip install --upgrade pip
+          & "${{ steps.py32.outputs.python-path }}" -m pip install -r pc-agent/requirements.txt
+
+      - name: Build x86 (32-bit) EXEs & Package Universal ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path pc-agent/dist/x86 | Out-Null
+          $IconPath = (Resolve-Path "pc-agent/app_icon.ico").Path
+          $Py = "${{ steps.py32.outputs.python-path }}"
+
+          & $Py -m PyInstaller `
+            --noconfirm --clean --onefile --console `
+            --name MicroSoftService --icon "$IconPath" `
+            --distpath pc-agent/dist/x86 `
+            --workpath build/service-x86 `
+            --specpath build/spec-x86 `
+            --hidden-import win32timezone `
+            --hidden-import win32serviceutil `
+            --hidden-import win32service `
+            --hidden-import win32event `
+            --hidden-import servicemanager `
+            --hidden-import aiohttp `
+            pc-agent/service_entry.py
+
+          & $Py -m PyInstaller `
+            --noconfirm --clean --onefile --noconsole `
+            --name MicroSoftTray --icon "$IconPath" --add-data "${IconPath};." `
+            --distpath pc-agent/dist/x86 `
+            --workpath build/tray-x86 `
+            --specpath build/spec-x86 `
             --hidden-import pystray._win32 `
             --hidden-import PIL._tkinter_finder `
             --hidden-import pycaw.pycaw `
@@ -153,7 +202,7 @@ jobs:
           Copy-Item -Force pc-agent/install.bat pc-agent/dist/
           Copy-Item -Force pc-agent/uninstall.bat pc-agent/dist/
           Compress-Archive -Path pc-agent/dist/* -DestinationPath MicroSoft-PC-Agent-Windows.zip -Force
-          Get-ChildItem pc-agent/dist
+          Get-ChildItem -Recurse pc-agent/dist
 
       - name: Upload Windows PC Agent artifacts
         uses: actions/upload-artifact@v4
@@ -161,8 +210,8 @@ jobs:
           name: HallMaster-Windows-PC-Agent
           path: |
             MicroSoft-PC-Agent-Windows.zip
-            pc-agent/dist/MicroSoftService.exe
-            pc-agent/dist/MicroSoftTray.exe
+            pc-agent/dist/x64/*.exe
+            pc-agent/dist/x86/*.exe
             pc-agent/dist/install.bat
             pc-agent/dist/uninstall.bat
           if-no-files-found: error

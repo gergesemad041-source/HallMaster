@@ -370,7 +370,17 @@ class HallMasterServiceCore:
                 delay_seconds = max(0, int(float(merged_params["minutes"]) * 60))
 
             res = self.timer_engine.arm(command, delay_seconds)
-            msg = (f"Immediate {command} executed" + (" (dry-run)" if self.power.dry_run else "")) if res["immediate"] else f"Silent {command} timer armed for {delay_seconds}s"
+            if res.get("immediate"):
+                power_res = res.get("result") or res.get("execution") or self.power.last_action or {}
+                executed = bool(power_res.get("executed", True))
+                detail = str(power_res.get("detail") or "")
+                msg = (
+                    f"Immediate {command} executed" + (" (dry-run)" if self.power.dry_run else "")
+                    if executed
+                    else (detail or f"Immediate {command} failed")
+                )
+                return make_response(executed, command, msg, device_id=self.device_id, hostname=self.hostname, request_id=request_id, data=res)
+            msg = f"Silent {command} timer armed for {delay_seconds}s"
             return make_response(True, command, msg, device_id=self.device_id, hostname=self.hostname, request_id=request_id, data=res)
 
         if command == COMMAND_CANCEL_TIMER:
