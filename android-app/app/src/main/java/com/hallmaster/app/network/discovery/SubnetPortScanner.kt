@@ -16,6 +16,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -48,16 +49,28 @@ class SubnetPortScanner {
             return@withContext SubnetScanResult(emptyList(), emptyList())
         }
 
-        DebugLogger.net("SubnetScan", "بدء مسح البصمة لعدد ${candidateHosts.size} عنوان محتمل...")
+        LocalNetworkInterfaces.invalidateCache()
+        LanTlsSupport.evictAllLanPools()
+        val hasHotspot = interfaces.any { it.isHotspotCandidate }
+        val priorityIps = arpTable.keys + alreadyKnownIps
+        DebugLogger.net(
+            "SubnetScan",
+            "بدء مسح البصمة الذكي لعدد ${candidateHosts.size} عنوان محتمل (وضع هوتسبوت=$hasHotspot)..."
+        )
         val discoveredTvs = mutableListOf<DiscoveredTvCandidate>()
         val discoveredPcs = mutableListOf<DiscoveredPc>()
-        val sem = Semaphore(48)
+        val sem = Semaphore(if (hasHotspot) 36 else 48)
 
         val hostResults = coroutineScope {
             candidateHosts.map { ip ->
                 async {
                     sem.withPermit {
-                        probeHost(ip, arpTable[ip].orEmpty())
+                        probeHost(
+                            ip = ip,
+                            macHint = arpTable[ip].orEmpty(),
+                            isPriority = ip in priorityIps,
+                            isHotspotSubnet = hasHotspot
+                        )
                     }
                 }
             }.awaitAll()
@@ -79,11 +92,53 @@ class SubnetPortScanner {
         return isTcpPortOpen(ip, port, timeoutMs)
     }
 
-    private fun probeHost(ip: String, macHint: String): Pair<List<DiscoveredTvCandidate>, List<DiscoveredPc>> {
+    private enum class TcpProbeState { OPEN, REFUSED, TIMEOUT }
+
+    private fun probeHost(
+        ip: String,
+        macHint: String,
+        isPriority: Boolean = false,
+        isHotspotSubnet: Boolean = false
+    ): Pair<List<DiscoveredTvCandidate>, List<DiscoveredPc>> {
         val openPorts = mutableSetOf<Int>()
-        for (port in fingerprintPorts) {
-            if (isTcpPortOpen(ip, port, timeoutMs = 220)) {
-                openPorts.add(port)
+        val fullTimeout = if (isHotspotSubnet || isPriority) 650 else 350
+
+        if (isPriority) {
+            for (port in fingerprintPorts) {
+                if (probeTcpState(ip, port, fullTimeout) == TcpProbeState.OPEN) {
+                    openPorts.add(port)
+                }
+            }
+        } else {
+            // Stage 1: Smart host-alive probe with generous Wi-Fi/Hotspot wakeup window (avoids SoftAP ARP flood)
+            val checked = HashSet<Int>()
+            val anchorPorts = listOf(3001, 8001, 6466, 36669, 8765)
+            var hostAlive = false
+            for ((idx, port) in anchorPorts.withIndex()) {
+                checked.add(port)
+                val t = if (idx == 0) (if (isHotspotSubnet) 550 else 320) else (if (isHotspotSubnet) 320 else 220)
+                when (probeTcpState(ip, port, t)) {
+                    TcpProbeState.OPEN -> {
+                        openPorts.add(port)
+                        hostAlive = true
+                        break
+                    }
+                    TcpProbeState.REFUSED -> {
+                        hostAlive = true
+                        break
+                    }
+                    TcpProbeState.TIMEOUT -> Unit
+                }
+            }
+            if (!hostAlive) {
+                return emptyList<DiscoveredTvCandidate>() to emptyList()
+            }
+            // Stage 2: Host is confirmed ALIVE -> probe remaining signature ports with generous timeout
+            for (port in fingerprintPorts) {
+                if (port in checked) continue
+                if (probeTcpState(ip, port, fullTimeout) == TcpProbeState.OPEN) {
+                    openPorts.add(port)
+                }
             }
         }
         if (openPorts.isEmpty()) return emptyList<DiscoveredTvCandidate>() to emptyList()
@@ -219,16 +274,27 @@ class SubnetPortScanner {
         return tvs to pcs
     }
 
-    private fun isTcpPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {
+    private fun probeTcpState(ip: String, port: Int, timeoutMs: Int): TcpProbeState {
         return try {
             Socket().use { socket ->
                 LanTlsSupport.bindToLocalLanIfApplicable(socket, ip)
                 socket.connect(InetSocketAddress(ip, port), timeoutMs)
-                true
+                TcpProbeState.OPEN
+            }
+        } catch (ce: ConnectException) {
+            val msg = ce.message.orEmpty()
+            if (msg.contains("ECONNREFUSED", ignoreCase = true) || msg.contains("Connection refused", ignoreCase = true)) {
+                TcpProbeState.REFUSED
+            } else {
+                TcpProbeState.TIMEOUT
             }
         } catch (_: Exception) {
-            false
+            TcpProbeState.TIMEOUT
         }
+    }
+
+    private fun isTcpPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {
+        return probeTcpState(ip, port, timeoutMs) == TcpProbeState.OPEN
     }
 
     private fun probePcHealth(ip: String, port: Int): DiscoveredPc? {

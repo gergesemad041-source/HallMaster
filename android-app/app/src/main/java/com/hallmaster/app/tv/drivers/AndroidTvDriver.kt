@@ -253,7 +253,7 @@ class AndroidTvDriver : TvDriver {
 
     private suspend fun sendRemoteKey(device: TvDeviceEntity, keycode: Int, labelAr: String): TvCommandResult =
         withContext(Dispatchers.IO) {
-            val port = if (device.port > 0 && device.port != DEFAULT_ADB_PORT) device.port else DEFAULT_REMOTE_PORT
+            val port = if (device.port > 0 && device.port != DEFAULT_ADB_PORT && device.port != DEFAULT_PAIRING_PORT) device.port else DEFAULT_REMOTE_PORT
             var socket: SSLSocket? = null
             try {
                 val (sslCtx, _) = LanTlsSupport.createAndroidTvMutualTlsContext()
@@ -292,7 +292,7 @@ class AndroidTvDriver : TvDriver {
 
     private suspend fun sendRemoteVolume(device: TvDeviceEntity, volume: Int): TvCommandResult =
         withContext(Dispatchers.IO) {
-            val port = if (device.port > 0 && device.port != DEFAULT_ADB_PORT) device.port else DEFAULT_REMOTE_PORT
+            val port = if (device.port > 0 && device.port != DEFAULT_ADB_PORT && device.port != DEFAULT_PAIRING_PORT) device.port else DEFAULT_REMOTE_PORT
             var socket: SSLSocket? = null
             try {
                 val (sslCtx, _) = LanTlsSupport.createAndroidTvMutualTlsContext()
@@ -313,6 +313,8 @@ class AndroidTvDriver : TvDriver {
                     )
                 )
                 AndroidTvProtoCodec.writeFramed(socket.outputStream, volMsg)
+                socket.outputStream.flush()
+                Thread.sleep(70)
                 TvCommandResult(ok = true, message = "تم ضبط الصوت على $volume")
             } catch (e: Exception) {
                 TvCommandResult(ok = false, message = "فشل ضبط الصوت: ${e.message}")

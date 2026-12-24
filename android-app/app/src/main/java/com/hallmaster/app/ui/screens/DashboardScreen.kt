@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -550,7 +551,7 @@ private fun PcDeviceCard(
                 }
             }
 
-            // Power & Lock Row (Lock + Restart + Shutdown, full-width and easy to tap)
+            // Power & Lock Row (Lock + Restart + Shutdown, zero text clipping)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -558,40 +559,43 @@ private fun PcDeviceCard(
             ) {
                 OutlinedButton(
                     onClick = { onCommand(PcProtocol.CMD_LOCK, "قفل ${pc.name}", emptyMap()) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.weight(0.9f),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("قفل", maxLines = 1)
+                    Text("قفل", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 Button(
                     onClick = { onCommand(PcProtocol.CMD_RESTART, "إعادة تشغيل ${pc.name}", mapOf("delay_seconds" to 0)) },
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier.weight(1.35f),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = HallColors.Warning,
                         contentColor = Color.White
                     )
                 ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("إعادة تشغيل", maxLines = 1)
+                    Text("إعادة تشغيل", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 Button(
                     onClick = { onCommand(PcProtocol.CMD_SHUTDOWN, "إغلاق ${pc.name}", mapOf("delay_seconds" to 0)) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = HallColors.Danger,
                         contentColor = Color.White
                     )
                 ) {
-                    Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("إطفاء", maxLines = 1)
+                    Text("إطفاء", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
         }
@@ -644,21 +648,43 @@ private fun TvDeviceCard(
                         .background(if (tv.isOnline) HallColors.Success else HallColors.TextMuted)
                 )
                 Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(tv.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "${brand.labelAr} • ${tv.ipAddress}:${tv.port}" +
-                            if (isPaired) " • مقترن ✓" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isPaired) HallColors.Success else HallColors.TextMuted
-                    )
-                }
+                Text(
+                    text = tv.name,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 DeliveryStatusBadge(badge)
-                IconButton(onClick = onEdit) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = HallColors.TextMuted, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "حذف", tint = HallColors.Danger, modifier = Modifier.size(18.dp))
+                }
+            }
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "${brand.labelAr} • ${tv.ipAddress}:${tv.port}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HallColors.TextMuted,
+                    maxLines = 1
+                )
+                if (isPaired) {
+                    Text(
+                        text = "• مقترن ✓",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HallColors.Success,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
                 }
             }
 

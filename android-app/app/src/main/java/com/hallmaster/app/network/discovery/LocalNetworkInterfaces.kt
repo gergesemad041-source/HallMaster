@@ -5,13 +5,14 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.util.concurrent.TimeUnit
 
 data class ActiveLanInterface(
     val interfaceName: String,
     val localIp: String,
     val prefixLength: Int,
     val broadcastIp: String,
-    val subnetPrefix: String, // e.g. "192.168.43."
+    val subnetPrefix: String, // e.g. "192.168.43." or "10.95.167."
     val isHotspotCandidate: Boolean
 ) {
     /**
@@ -31,112 +32,114 @@ data class ActiveLanInterface(
 
 /**
  * Enumerates ALL active local IPv4 network interfaces, including Android Mobile Hotspot
- * interfaces (`ap*`, `swlan*`, `softap*`, `wlan*`, `rndis*`) where `WifiManager.connectionInfo`
+ * interfaces (`ap*`, `swlan*`, `softap*`, `wlan1`, `wlan2`, `rndis*`) where `WifiManager`
  * typically returns `0.0.0.0`.
  */
 object LocalNetworkInterfaces {
     private val hotspotPrefixes = listOf("ap", "ap_br", "swlan", "softap", "wlan", "wifi", "bridge", "rndis", "eth")
     private val ignoredPrefixes = listOf("rmnet", "ccmni", "tun", "ppp", "lo", "dummy", "p2p", "v4-rmnet")
 
+    @Volatile
+    private var cachedInterfaces: List<ActiveLanInterface> = emptyList()
+
+    @Volatile
+    private var cachedAtMs: Long = 0L
+
+    fun invalidateCache() {
+        cachedAtMs = 0L
+        cachedInterfaces = emptyList()
+    }
+
     fun getActiveInterfaces(): List<ActiveLanInterface> {
-        val result = mutableListOf<ActiveLanInterface>()
-        val seenIps = HashSet<String>()
-
-        runCatching {
-            val all = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
-            while (all.hasMoreElements()) {
-                val nif = all.nextElement()
-                if (!nif.isUp || nif.isLoopback) continue
-                val name = nif.name.lowercase()
-                if (ignoredPrefixes.any { name.startsWith(it) }) continue
-
-                for (ifa in nif.interfaceAddresses) {
-                    val addr = ifa.address
-                    if (addr !is Inet4Address || addr.isLoopbackAddress) continue
-                    val ip = addr.hostAddress ?: continue
-                    if (!isPrivateLanIpv4(ip) || !seenIps.add(ip)) continue
-
-                    val prefixLen = ifa.networkPrefixLength.toInt().coerceIn(8, 30)
-                    val bcast = ifa.broadcast?.hostAddress ?: computeBroadcast(ip, prefixLen)
-                    val octets = ip.split(".")
-                    val subnetPrefix = if (octets.size == 4) "${octets[0]}.${octets[1]}.${octets[2]}." else ""
-                    val isHotspot = name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") ||
-                        ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.")
-
-                    if (hotspotPrefixes.any { name.startsWith(it) } || isPrivateLanIpv4(ip)) {
-                        result.add(
-                            ActiveLanInterface(
-                                interfaceName = nif.name,
-                                localIp = ip,
-                                prefixLength = prefixLen,
-                                broadcastIp = bcast,
-                                subnetPrefix = subnetPrefix,
-                                isHotspotCandidate = isHotspot
-                            )
-                        )
-                    }
-                }
-            }
-        }.onFailure {
-            DebugLogger.warn("NetInterfaces", "تعذر تعداد واجهات الشبكة: ${it.message}")
-        }
+        val result = scanInterfacesQuietly()
+        cachedInterfaces = result
+        cachedAtMs = System.currentTimeMillis()
 
         if (result.isEmpty()) {
             DebugLogger.warn("NetInterfaces", "لم يتم رصد واجهات LAN/Hotspot نشطة")
         } else {
-            DebugLogger.net(
-                "NetInterfaces",
-                "الواجهات النشطة: ${result.joinToString { "${it.interfaceName}=${it.localIp}/${it.prefixLength} (bcast=${it.broadcastIp})" }}"
-            )
+            val summary = result.joinToString {
+                val tag = if (it.isHotspotCandidate) "[Hotspot]" else ""
+                "${it.interfaceName}$tag=${it.localIp}/${it.prefixLength} (bcast=${it.broadcastIp})"
+            }
+            DebugLogger.net("NetInterfaces", "الواجهات النشطة: $summary")
         }
         return result
     }
 
     /**
-     * Reads `/proc/net/arp` safely when permitted. On Android 10–15 (including Honor MagicOS),
-     * SELinux typically restricts `/proc/net/arp`; exceptions are caught cleanly so discovery
-     * seamlessly falls back to [SubnetPortScanner] across all active Hotspot/Wi-Fi subnets.
+     * Reads `/proc/net/arp` safely when permitted, with a safe `ip -4 neigh show` fallback.
+     * On Android 10-16 (including Honor MagicOS), SELinux typically restricts ARP reads;
+     * exceptions are caught cleanly so discovery falls back to SSDP + SubnetPortScanner.
      */
     fun readArpTable(): Map<String, String> {
         val map = LinkedHashMap<String, String>()
         try {
             val file = File("/proc/net/arp")
-            if (!file.exists() || !file.canRead()) {
-                DebugLogger.net("NetInterfaces", "/proc/net/arp غير متاح (SELinux Android 10+) — الاعتماد على مسح الشبكة الفرعية")
-                return map
-            }
-            file.readLines().drop(1).forEach { line ->
-                val cols = line.trim().split(Regex("\\s+"))
-                if (cols.size >= 4) {
-                    val ip = cols[0]
-                    val flags = cols[2]
-                    val mac = cols[3].uppercase()
-                    if (isPrivateLanIpv4(ip) && flags != "0x0" && mac != "00:00:00:00:00:00") {
-                        map[ip] = mac
+            if (file.exists() && file.canRead()) {
+                file.readLines().drop(1).forEach { line ->
+                    val cols = line.trim().split(Regex("\\s+"))
+                    if (cols.size >= 4) {
+                        val ip = cols[0]
+                        val flags = cols[2]
+                        val mac = cols[3].uppercase()
+                        if (isPrivateLanIpv4(ip) && flags != "0x0" && mac != "00:00:00:00:00:00") {
+                            map[ip] = mac
+                        }
                     }
                 }
             }
-        } catch (se: SecurityException) {
-            DebugLogger.net("NetInterfaces", "تقييد SELinux على /proc/net/arp (${se.message}) — متابعة مسح Hotspot طبيعياً")
-        } catch (e: Exception) {
-            DebugLogger.net("NetInterfaces", "تعذر قراءة /proc/net/arp (${e.message}) — متابعة مسح Hotspot طبيعياً")
+        } catch (_: Exception) {
+            // Restricted by SELinux on Android 10+
         }
+
+        if (map.isEmpty()) {
+            readIpNeighFallback(map)
+        }
+
         if (map.isNotEmpty()) {
-            DebugLogger.net("NetInterfaces", "قراءة ARP: ${map.size} مضيف متصل (${map.keys.joinToString()})")
+            DebugLogger.net("NetInterfaces", "قراءة ARP/Neigh: ${map.size} مضيف متصل (${map.keys.joinToString()})")
+        } else {
+            DebugLogger.net("NetInterfaces", "/proc/net/arp غير متاح (SELinux Android 10+) — الاعتماد على SSDP ومسح الشبكة الفرعية")
         }
         return map
     }
 
+    private fun readIpNeighFallback(outMap: MutableMap<String, String>) {
+        runCatching {
+            val proc = ProcessBuilder("ip", "-4", "neigh", "show").redirectErrorStream(true).start()
+            val finished = proc.waitFor(450, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return@runCatching
+            }
+            val text = proc.inputStream.bufferedReader().use { it.readText() }
+            for (line in text.lineSequence()) {
+                if (line.contains("FAILED", ignoreCase = true) || line.contains("INCOMPLETE", ignoreCase = true)) {
+                    continue
+                }
+                val parts = line.trim().split(Regex("\\s+"))
+                val ip = parts.firstOrNull() ?: continue
+                if (!isPrivateLanIpv4(ip)) continue
+                val llIdx = parts.indexOf("lladdr")
+                val mac = if (llIdx >= 0 && llIdx + 1 < parts.size) parts[llIdx + 1].uppercase() else ""
+                if (mac != "00:00:00:00:00:00") {
+                    outMap[ip] = mac
+                }
+            }
+        }
+    }
+
     fun collectBroadcastInetAddresses(interfaces: List<ActiveLanInterface>): List<InetAddress> {
         val set = LinkedHashSet<InetAddress>()
-        runCatching { set.add(InetAddress.getByName("255.255.255.255")) }
         interfaces.forEach { iface ->
             runCatching { set.add(InetAddress.getByName(iface.broadcastIp)) }
         }
+        runCatching { set.add(InetAddress.getByName("255.255.255.255")) }
         return set.toList()
     }
 
-    private fun isPrivateLanIpv4(ip: String): Boolean {
+    fun isPrivateLanIpv4(ip: String): Boolean {
         return ip.startsWith("192.168.") ||
             ip.startsWith("10.") ||
             (ip.startsWith("172.") && (ip.split(".").getOrNull(1)?.toIntOrNull() in 16..31))
@@ -151,21 +154,14 @@ object LocalNetworkInterfaces {
         return "${(bcast ushr 24) and 0xFF}.${(bcast ushr 16) and 0xFF}.${(bcast ushr 8) and 0xFF}.${bcast and 0xFF}"
     }
 
-    @Volatile
-    private var cachedInterfaces: List<ActiveLanInterface> = emptyList()
-
-    @Volatile
-    private var cachedAtMs: Long = 0L
-
     /**
      * Finds the local IPv4 address of the active Wi-Fi / Mobile Hotspot interface whose subnet
-     * contains [targetIp]. Used to bind outgoing LAN sockets so offline Hotspots/Wi-Fi work
-     * reliably even when Android Mobile Data is enabled.
+     * contains [targetIp]. Refreshes immediately on cache miss so newly enabled Hotspots work instantly.
      */
     fun findLocalAddressForTarget(targetIp: String): InetAddress? {
         if (!isPrivateLanIpv4(targetIp)) return null
         val now = System.currentTimeMillis()
-        val ifaces = if (now - cachedAtMs > 3000L || cachedInterfaces.isEmpty()) {
+        var ifaces = if (now - cachedAtMs > 2000L || cachedInterfaces.isEmpty()) {
             scanInterfacesQuietly().also {
                 cachedInterfaces = it
                 cachedAtMs = now
@@ -173,8 +169,19 @@ object LocalNetworkInterfaces {
         } else {
             cachedInterfaces
         }
-        val match = ifaces.firstOrNull { sameSubnet(it.localIp, targetIp, it.prefixLength) } ?: return null
-        return runCatching { InetAddress.getByName(match.localIp) }.getOrNull()
+        var match = ifaces.firstOrNull { sameSubnet(it.localIp, targetIp, it.prefixLength) }
+        if (match == null && (now - cachedAtMs > 250L)) {
+            ifaces = scanInterfacesQuietly().also {
+                cachedInterfaces = it
+                cachedAtMs = System.currentTimeMillis()
+            }
+            match = ifaces.firstOrNull { sameSubnet(it.localIp, targetIp, it.prefixLength) }
+        }
+        return match?.let { runCatching { InetAddress.getByName(it.localIp) }.getOrNull() }
+    }
+
+    fun findNetworkInterface(interfaceName: String): NetworkInterface? {
+        return runCatching { NetworkInterface.getByName(interfaceName) }.getOrNull()
     }
 
     private fun scanInterfacesQuietly(): List<ActiveLanInterface> {
@@ -196,13 +203,19 @@ object LocalNetworkInterfaces {
                     val bcast = ifa.broadcast?.hostAddress ?: computeBroadcast(ip, prefixLen)
                     val octets = ip.split(".")
                     val subnetPrefix = if (octets.size == 4) "${octets[0]}.${octets[1]}.${octets[2]}." else ""
-                    val isHotspot = name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") ||
-                        ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.")
+                    val isHotspot = name.startsWith("ap") ||
+                        name.startsWith("swlan") ||
+                        name.startsWith("softap") ||
+                        (name.startsWith("wlan") && name != "wlan0") ||
+                        ip.startsWith("192.168.43.") ||
+                        ip.startsWith("192.168.137.")
                     if (hotspotPrefixes.any { name.startsWith(it) } || isPrivateLanIpv4(ip)) {
                         result.add(ActiveLanInterface(nif.name, ip, prefixLen, bcast, subnetPrefix, isHotspot))
                     }
                 }
             }
+        }.onFailure {
+            DebugLogger.warn("NetInterfaces", "تعذر تعداد واجهات الشبكة: ${it.message}")
         }
         return result
     }

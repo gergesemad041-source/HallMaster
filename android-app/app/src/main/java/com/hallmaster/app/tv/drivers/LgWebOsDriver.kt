@@ -277,8 +277,14 @@ class LgWebOsDriver : TvDriver {
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        runCatching { client.connectionPool.evictAll() }
                         if (cont.isActive) {
-                            cont.resume(TvCommandResult(ok = false, message = "فشل اتصال LG WebSocket: ${t.message}"))
+                            cont.resume(
+                                TvCommandResult(
+                                    ok = false,
+                                    message = "فشل اتصال LG WebSocket: ${LanTlsSupport.formatNetworkError(t)}"
+                                )
+                            )
                         }
                     }
                 })

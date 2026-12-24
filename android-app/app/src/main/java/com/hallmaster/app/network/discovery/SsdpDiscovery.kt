@@ -15,6 +15,8 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 
 data class DiscoveredTvCandidate(
@@ -43,19 +45,21 @@ class SsdpDiscovery(private val context: Context) {
         val rawHits = LinkedHashMap<String, SsdpRawHit>()
         val searchTargets = listOf(
             "ssdp:all",
+            "upnp:rootdevice",
             "urn:lge-com:service:webos-second-screen:1",
             "urn:samsung.com:device:RemoteControlReceiver:1",
-            "urn:schemas-sony-com:service:ScalarWebAPI:1"
+            "urn:schemas-sony-com:service:ScalarWebAPI:1",
+            "roku:ecp"
         )
 
         try {
             val multicastAddr = InetAddress.getByName("239.255.255.250")
-            val bindIps = (interfaces.map { it.localIp } + "0.0.0.0").distinct()
+            val targetsToScan: List<ActiveLanInterface?> = if (interfaces.isNotEmpty()) interfaces else listOf(null)
 
             coroutineScope {
-                bindIps.map { bindIp ->
+                targetsToScan.map { iface ->
                     async {
-                        runSingleInterfaceSearch(bindIp, multicastAddr, searchTargets, timeoutMs)
+                        runSingleInterfaceSearch(iface, multicastAddr, searchTargets, timeoutMs)
                     }
                 }.awaitAll().flatten().forEach { hit ->
                     val key = "${hit.ip}|${hit.location.ifBlank { hit.usn }}"
@@ -77,42 +81,58 @@ class SsdpDiscovery(private val context: Context) {
     }
 
     private fun runSingleInterfaceSearch(
-        bindIp: String,
+        iface: ActiveLanInterface?,
         multicastAddr: InetAddress,
         searchTargets: List<String>,
         timeoutMs: Long
     ): List<SsdpRawHit> {
         val hits = mutableListOf<SsdpRawHit>()
-        var sock: DatagramSocket? = null
+        var sock: MulticastSocket? = null
         try {
-            sock = DatagramSocket(null).apply {
+            val nif: NetworkInterface? = iface?.let { LocalNetworkInterfaces.findNetworkInterface(it.interfaceName) }
+            val activeSock = MulticastSocket(null).apply {
                 reuseAddress = true
                 soTimeout = 300
-                if (bindIp == "0.0.0.0") {
-                    bind(InetSocketAddress(0))
+                if (iface != null) {
+                    runCatching { bind(InetSocketAddress(InetAddress.getByName(iface.localIp), 0)) }
+                        .onFailure { bind(InetSocketAddress(0)) }
                 } else {
-                    bind(InetSocketAddress(InetAddress.getByName(bindIp), 0))
+                    bind(InetSocketAddress(0))
+                }
+                if (nif != null) {
+                    runCatching { networkInterface = nif }
+                }
+                runCatching { timeToLive = 4 }
+            }
+            sock = activeSock
+
+            fun sendBurst() {
+                for (st in searchTargets) {
+                    val msg = buildString {
+                        append("M-SEARCH * HTTP/1.1\r\n")
+                        append("HOST: 239.255.255.250:1900\r\n")
+                        append("MAN: \"ssdp:discover\"\r\n")
+                        append("MX: 2\r\n")
+                        append("ST: $st\r\n")
+                        append("\r\n")
+                    }.toByteArray(Charsets.UTF_8)
+                    runCatching { activeSock.send(DatagramPacket(msg, msg.size, multicastAddr, 1900)) }
                 }
             }
 
-            for (st in searchTargets) {
-                val msg = buildString {
-                    append("M-SEARCH * HTTP/1.1\r\n")
-                    append("HOST: 239.255.255.250:1900\r\n")
-                    append("MAN: \"ssdp:discover\"\r\n")
-                    append("MX: 2\r\n")
-                    append("ST: $st\r\n")
-                    append("\r\n")
-                }.toByteArray(Charsets.UTF_8)
-                runCatching { sock.send(DatagramPacket(msg, msg.size, multicastAddr, 1900)) }
-            }
-
+            sendBurst()
+            var secondBurstSent = false
+            val startedAt = System.currentTimeMillis()
+            val deadline = startedAt + timeoutMs
             val buf = ByteArray(4096)
-            val deadline = System.currentTimeMillis() + timeoutMs
             while (System.currentTimeMillis() < deadline) {
+                if (!secondBurstSent && System.currentTimeMillis() - startedAt >= 450L) {
+                    secondBurstSent = true
+                    sendBurst()
+                }
                 val pkt = DatagramPacket(buf, buf.size)
                 try {
-                    sock.receive(pkt)
+                    activeSock.receive(pkt)
                     val text = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
                     val ip = pkt.address.hostAddress ?: continue
                     parseSsdpResponse(text, ip)?.let { hits.add(it) }
@@ -120,8 +140,8 @@ class SsdpDiscovery(private val context: Context) {
                     // keep waiting until deadline
                 }
             }
-        } catch (e: Exception) {
-            DebugLogger.warn("SSDP", "تعذر البحث عبر $bindIp: ${e.message}")
+        } catch (_: Exception) {
+            // Interface may not support multicast
         } finally {
             runCatching { sock?.close() }
         }

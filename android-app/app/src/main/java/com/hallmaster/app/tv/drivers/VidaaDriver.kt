@@ -45,6 +45,7 @@ class VidaaDriver : TvDriver {
                 if (cleanPin.isBlank()) {
                     // Request TV state to trigger the 4-digit PIN popup on VIDAA screen
                     mqtt.publish("/remoteapp/tv/ui_service/$clientId/actions/gettvstate", "")
+                    runCatching { Thread.sleep(80) }
                     mqtt.disconnectQuietly()
                     return@withContext TvCommandResult(
                         ok = true,
@@ -55,6 +56,7 @@ class VidaaDriver : TvDriver {
                 val authPayload = JSONObject().put("authNum", cleanPin).toString()
                 mqtt.publish("/remoteapp/tv/ui_service/$clientId/actions/authenticationcode", authPayload)
                 val reply = mqtt.readNextPublish()
+                runCatching { Thread.sleep(80) }
                 mqtt.disconnectQuietly()
 
                 val accepted = reply?.let {
@@ -88,6 +90,7 @@ class VidaaDriver : TvDriver {
                 mqtt.subscribe("/remoteapp/mobile/$clientId/ui_service/data/sourcelist")
                 mqtt.publish("/remoteapp/tv/ui_service/$clientId/actions/sourcelist", "")
                 val msg = mqtt.readNextPublish()
+                runCatching { Thread.sleep(80) }
                 mqtt.disconnectQuietly()
                 val arr = JSONArray(msg?.payload ?: "[]")
                 val list = mutableListOf<TvInputOption>()
@@ -114,6 +117,7 @@ class VidaaDriver : TvDriver {
             try {
                 VidaaMqttSession.connect(device.ipAddress, portFor(device), clientId).use { mqtt ->
                     mqtt.publish("/remoteapp/tv/ui_service/$clientId/actions/changesource", payload)
+                    runCatching { Thread.sleep(80) }
                     mqtt.disconnectQuietly()
                 }
                 DebugLogger.net("Vidaa", "تبديل مدخل ${device.name} إلى $normalized")
@@ -134,6 +138,7 @@ class VidaaDriver : TvDriver {
             try {
                 VidaaMqttSession.connect(device.ipAddress, portFor(device), clientId).use { mqtt ->
                     mqtt.publish("/remoteapp/tv/platform_service/$clientId/actions/changevolume", clamped.toString())
+                    runCatching { Thread.sleep(80) }
                     mqtt.disconnectQuietly()
                 }
                 TvCommandResult(ok = true, message = "تم ضبط صوت VIDAA على $clamped")
@@ -154,6 +159,7 @@ class VidaaDriver : TvDriver {
             try {
                 VidaaMqttSession.connect(device.ipAddress, portFor(device), clientId).use { mqtt ->
                     mqtt.publish("/remoteapp/tv/remote_service/$clientId/actions/sendkey", key)
+                    runCatching { Thread.sleep(80) }
                     mqtt.disconnectQuietly()
                 }
                 DebugLogger.net("Vidaa", "إرسال مفتاح $key إلى ${device.name} (${device.ipAddress})")

@@ -5,10 +5,12 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.hallmaster.app.diagnostics.DebugLogger
 import com.hallmaster.app.network.discovery.LocalNetworkInterfaces
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.math.BigInteger
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.net.SocketAddress
 import java.security.KeyPairGenerator
@@ -17,6 +19,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Calendar
 import java.util.Date
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import javax.net.ssl.HostnameVerifier
@@ -29,6 +32,7 @@ import javax.security.auth.x500.X500Principal
 
 object LanTlsSupport {
     private const val ANDROID_TV_CERT_ALIAS = "hallmaster_androidtv_client_v2"
+    private val trackedLanClients = CopyOnWriteArrayList<OkHttpClient>()
 
     @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
     val trustAllManager: X509TrustManager = object : X509TrustManager {
@@ -40,8 +44,52 @@ object LanTlsSupport {
     val trustAllHostnameVerifier = HostnameVerifier { _, _ -> true }
 
     /**
+     * Direct IPv4 resolver that bypasses Android system DNS for numeric IP addresses.
+     * Guarantees zero DNS stalls or failures on 100% offline Mobile Hotspots.
+     */
+    val directIpv4Dns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val bytes = parseLiteralIpv4(hostname)
+            if (bytes != null) {
+                return listOf(InetAddress.getByAddress(hostname, bytes))
+            }
+            return Dns.SYSTEM.lookup(hostname)
+        }
+    }
+
+    private fun parseLiteralIpv4(host: String): ByteArray? {
+        val parts = host.trim().split(".")
+        if (parts.size != 4) return null
+        val out = ByteArray(4)
+        for (i in 0 until 4) {
+            val v = parts[i].toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            out[i] = v.toByte()
+        }
+        return out
+    }
+
+    /**
+     * Evicts idle/stale sockets across all LAN OkHttpClients when switching Wi-Fi / Hotspot / Data.
+     */
+    fun evictAllLanPools() {
+        for (c in trackedLanClients) {
+            runCatching { c.connectionPool.evictAll() }
+        }
+    }
+
+    /**
+     * Formats a network exception including its root cause (e.g. EHOSTUNREACH / ENETUNREACH / ECONNREFUSED).
+     */
+    fun formatNetworkError(t: Throwable): String {
+        val primary = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+        val cause = t.cause?.message?.takeIf { it.isNotBlank() && it != primary }
+        return if (cause != null) "$primary ($cause)" else primary
+    }
+
+    /**
      * Binds [socket] to the matching local Wi-Fi / Mobile Hotspot interface when connecting
-     * to a private LAN address so offline Hotspots work even while Mobile Data is active.
+     * to a private LAN address so offline Hotspots work reliably even when Mobile Data toggles.
      */
     fun bindToLocalLanIfApplicable(socket: Socket, targetIp: String) {
         if (socket.isBound) return
@@ -93,7 +141,9 @@ object LanTlsSupport {
     fun createTrustAllSocketFactory(): SSLSocketFactory = createTrustAllSslContext().socketFactory
 
     fun createLanOkHttpClient(connectTimeoutSec: Long = 4, readTimeoutSec: Long = 10): OkHttpClient {
-        return OkHttpClient.Builder()
+        val built = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .dns(directIpv4Dns)
             .socketFactory(lanBoundSocketFactory)
             .sslSocketFactory(createTrustAllSocketFactory(), trustAllManager)
             .hostnameVerifier(trustAllHostnameVerifier)
@@ -102,6 +152,8 @@ object LanTlsSupport {
             .writeTimeout(6, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+        trackedLanClients.add(built)
+        return built
     }
 
     fun createAndroidTvMutualTlsContext(): Pair<SSLContext, X509Certificate?> {

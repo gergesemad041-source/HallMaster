@@ -118,6 +118,10 @@ class SamsungTizenDriver : TvDriver {
             if (res.ok) return@withContext res
             lastError = res.message
             DebugLogger.warn("Samsung", "فشل الاتصال عبر $url: ${res.message}")
+            // If Samsung TV explicitly responded with unauthorized/timeout, do NOT spawn a 2nd popup on :8001/:55000!
+            if (res.message.contains("رفضت شاشة Samsung")) {
+                return@withContext res
+            }
         }
 
         // Automatic fallback to Samsung Legacy TCP port 55000 (2010-2015 models)
@@ -165,6 +169,9 @@ class SamsungTizenDriver : TvDriver {
                                     webSocket.send(frame.toString())
                                     DebugLogger.net("Samsung", "إرسال مفتاح $k إلى Samsung")
                                 }
+                                if (keys.isNotEmpty()) {
+                                    runCatching { Thread.sleep(180) }
+                                }
                                 webSocket.close(1000, "done")
                                 if (cont.isActive) {
                                     cont.resume(
@@ -192,8 +199,14 @@ class SamsungTizenDriver : TvDriver {
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        runCatching { client.connectionPool.evictAll() }
                         if (cont.isActive) {
-                            cont.resume(TvCommandResult(ok = false, message = "فشل اتصال Samsung WS: ${t.message}"))
+                            cont.resume(
+                                TvCommandResult(
+                                    ok = false,
+                                    message = "فشل اتصال Samsung WS: ${LanTlsSupport.formatNetworkError(t)}"
+                                )
+                            )
                         }
                     }
                 })
