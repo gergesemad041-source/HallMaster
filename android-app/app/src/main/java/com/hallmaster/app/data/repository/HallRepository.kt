@@ -119,7 +119,20 @@ class HallRepository(private val db: HallMasterDatabase) {
     }
 
     suspend fun getTvs(hallId: Long): List<TvDeviceEntity> = tvDao.getByHall(hallId)
-    suspend fun saveTv(tv: TvDeviceEntity): Long = tvDao.upsert(tv)
+    suspend fun saveTv(tv: TvDeviceEntity): Long {
+        if (tv.id > 0L) {
+            tvDao.update(tv)
+            return tv.id
+        }
+        if (tv.identityKey.isNotBlank()) {
+            val existing = tvDao.findByIdentity(tv.hallId, tv.identityKey)
+            if (existing != null) {
+                tvDao.update(tv.copy(id = existing.id))
+                return existing.id
+            }
+        }
+        return tvDao.upsert(tv)
+    }
     suspend fun deleteTv(tv: TvDeviceEntity) = tvDao.delete(tv)
 
     suspend fun saveInputScene(hallId: Long, name: String, mappings: Map<Long, String>, existingId: Long = 0L): Long {

@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("HALLMASTER_VERSION_CODE")?.toIntOrNull()) ?: 1
-        versionName = System.getenv("HALLMASTER_VERSION_NAME") ?: "1.1.6"
+        versionName = System.getenv("HALLMASTER_VERSION_NAME") ?: "1.1.7"
 
         buildConfigField(
             "String",
